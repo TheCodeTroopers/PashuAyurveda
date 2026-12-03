@@ -1,0 +1,224 @@
+import { createServerSupabaseClient } from "./supabase/server";
+import { isSupabaseConfigured } from "./supabase/config";
+import { SEED_ENTRIES } from "./seed-data";
+import {
+  AuditLog,
+  ClinicalEntry,
+  EntryCategory,
+  EntryImage,
+  EntrySection,
+  EntryStatus,
+  UserProfile,
+} from "./types";
+
+interface RawEntryRow {
+  id: string;
+  slug: string;
+  category: EntryCategory;
+  icon: string;
+  title: string;
+  sanskrit_name: string;
+  dosha_tags: string[] | null;
+  species_tags: string[] | null;
+  summary: string;
+  sections: EntrySection[] | null;
+  images: Array<EntryImage | string> | null;
+  status: EntryStatus;
+  review_note: string | null;
+  author_id: string | null;
+  author_name: string | null;
+  reviewed_by: string | null;
+  published_at: string | null;
+  sort_order: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function normalizeEntry(row: RawEntryRow): ClinicalEntry {
+  const images: EntryImage[] = (row.images ?? []).map((img) =>
+    typeof img === "string" ? { url: img } : img
+  );
+  return {
+    id: row.id,
+    slug: row.slug,
+    category: row.category,
+    icon: row.icon || "📜",
+    title: row.title,
+    sanskrit_name: row.sanskrit_name || "",
+    dosha_tags: row.dosha_tags ?? [],
+    species_tags: row.species_tags ?? ["Cattle", "Buffalo"],
+    summary: row.summary || "",
+    sections: Array.isArray(row.sections) ? row.sections : [],
+    images,
+    status: row.status || "published",
+    review_note: row.review_note || "",
+    author_id: row.author_id,
+    author_name: row.author_name || "Dr. Ravi Bhat",
+    reviewed_by: row.reviewed_by,
+    published_at: row.published_at,
+    sort_order: row.sort_order ?? 100,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export interface EntriesResult {
+  entries: ClinicalEntry[];
+  source: "supabase" | "seed-fallback";
+  dbEmpty: boolean;
+}
+
+export async function listEntries(options?: {
+  includeNonPublished?: boolean;
+}): Promise<EntriesResult> {
+  const includeNonPublished = options?.includeNonPublished ?? false;
+
+  if (!isSupabaseConfigured()) {
+    const filtered = includeNonPublished
+      ? SEED_ENTRIES
+      : SEED_ENTRIES.filter((e) => e.status === "published");
+    return { entries: filtered, source: "seed-fallback", dbEmpty: false };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) {
+    return { entries: SEED_ENTRIES, source: "seed-fallback", dbEmpty: false };
+  }
+
+  let query = supabase
+    .from("entries")
+    .select("*")
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: false });
+
+  if (!includeNonPublished) {
+    query = query.eq("status", "published");
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    return { entries: SEED_ENTRIES, source: "seed-fallback", dbEmpty: false };
+  }
+
+  if (!data || data.length === 0) {
+    // Check if database has any entries at all
+    const { count } = await supabase
+      .from("entries")
+      .select("id", { count: "exact", head: true });
+    if (!count || count === 0) {
+      const fallback = includeNonPublished
+        ? SEED_ENTRIES
+        : SEED_ENTRIES.filter((e) => e.status === "published");
+      return { entries: fallback, source: "seed-fallback", dbEmpty: true };
+    }
+    return { entries: [], source: "supabase", dbEmpty: false };
+  }
+
+  return {
+    entries: (data as RawEntryRow[]).map(normalizeEntry),
+    source: "supabase",
+    dbEmpty: false,
+  };
+}
+
+export async function getEntryBySlug(slug: string): Promise<{
+  entry: ClinicalEntry | null;
+  source: "supabase" | "seed-fallback";
+}> {
+  if (!isSupabaseConfigured()) {
+    const found = SEED_ENTRIES.find((e) => e.slug === slug) ?? null;
+    return { entry: found, source: "seed-fallback" };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) {
+    return {
+      entry: SEED_ENTRIES.find((e) => e.slug === slug) ?? null,
+      source: "seed-fallback",
+    };
+  }
+
+  const { data, error } = await supabase
+    .from("entries")
+    .select("*")
+    .eq("slug", slug)
+    .maybeSingle();
+
+  if (!error && data) {
+    return { entry: normalizeEntry(data as RawEntryRow), source: "supabase" };
+  }
+
+  // Fallback to seed data if DB hasn't been seeded yet
+  const { count } = await supabase
+    .from("entries")
+    .select("id", { count: "exact", head: true });
+  if (!count || count === 0) {
+    return {
+      entry: SEED_ENTRIES.find((e) => e.slug === slug) ?? null,
+      source: "seed-fallback",
+    };
+  }
+
+  return { entry: null, source: "supabase" };
+}
+
+export async function getEntryById(id: string): Promise<ClinicalEntry | null> {
+  if (!isSupabaseConfigured()) {
+    return SEED_ENTRIES.find((e) => e.id === id) ?? null;
+  }
+
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return null;
+
+  const { data, error } = await supabase
+    .from("entries")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error || !data) {
+    return SEED_ENTRIES.find((e) => e.id === id) ?? null;
+  }
+  return normalizeEntry(data as RawEntryRow);
+}
+
+export async function getUserBookmarkIds(userId: string | null): Promise<string[]> {
+  if (!userId || !isSupabaseConfigured()) return [];
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return [];
+
+  const { data } = await supabase
+    .from("bookmarks")
+    .select("entry_id")
+    .eq("user_id", userId);
+
+  return (data ?? []).map((r: { entry_id: string }) => r.entry_id);
+}
+
+export async function listAllProfiles(): Promise<UserProfile[]> {
+  if (!isSupabaseConfigured()) return [];
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return [];
+
+  const { data } = await supabase
+    .from("profiles")
+    .select("*")
+    .order("created_at", { ascending: true });
+
+  return (data as UserProfile[] | null) ?? [];
+}
+
+export async function listAuditLogs(limit = 50): Promise<AuditLog[]> {
+  if (!isSupabaseConfigured()) return [];
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return [];
+
+  const { data } = await supabase
+    .from("audit_logs")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  return (data as AuditLog[] | null) ?? [];
+}

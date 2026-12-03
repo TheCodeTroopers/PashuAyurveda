@@ -1,0 +1,229 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #f6f1e4;
+  --paper-raised: #fffdf8;
+  --paper-subtle: #ede5d1;
+  --ink: #241b12;
+  --ink-soft: #5b5041;
+  --line: #dcd2ba;
+  --line-strong: #b8ab8e;
+  --sage: #5a6b3f;
+  --sage-deep: #43502d;
+  --ochre: #b87324;
+  --brick: #a24b38;
+  --focus: #386655;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-paper-raised: var(--paper-raised);
+  --color-paper-subtle: var(--paper-subtle);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-sage: var(--sage);
+  --color-sage-deep: var(--sage-deep);
+  --color-ochre: var(--ochre);
+  --color-brick: var(--brick);
+  --font-serif: "Fraunces", Georgia, serif;
+  --font-sans: "Work Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(at 15% 0%, rgba(184, 115, 36, 0.05) 0px, transparent 50%),
+    radial-gradient(at 85% 15%, rgba(90, 107, 63, 0.06) 0px, transparent 48%);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-serif {
+  font-family: var(--font-serif);
+}
+
+::selection {
+  background: #d8cdae;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ---------- Clinical Prose / Monograph Styling ---------- */
+.clinical-prose {
+  font-size: 0.97rem;
+  color: var(--ink);
+  line-height: 1.68;
+}
+
+.clinical-prose p {
+  margin: 0 0 0.85rem;
+}
+
+.clinical-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.clinical-prose ul,
+.clinical-prose ol {
+  padding-left: 1.35rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.clinical-prose li {
+  margin-bottom: 0.35rem;
+}
+
+.clinical-prose ul {
+  list-style-type: disc;
+}
+
+.clinical-prose ol {
+  list-style-type: decimal;
+}
+
+.clinical-prose table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85rem 0 1.35rem;
+  font-size: 0.89rem;
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  display: block;
+  overflow-x: auto;
+}
+
+.clinical-prose table.data-table caption {
+  display: block;
+  text-align: left;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sage-deep);
+  background: var(--paper-subtle);
+  padding: 0.5rem 0.85rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.clinical-prose table.data-table tbody {
+  display: table;
+  width: 100%;
+}
+
+.clinical-prose table.data-table th,
+.clinical-prose table.data-table td {
+  text-align: left;
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.clinical-prose table.data-table th {
+  font-weight: 600;
+  font-size: 0.82rem;
+  letter-spacing: 0.01em;
+  background: #f9f5eb;
+  border-bottom: 1.5px solid var(--line-strong);
+  color: var(--ink);
+}
+
+.clinical-prose table.data-table tr:last-child td {
+  border-bottom: none;
+}
+
+.clinical-prose table.data-table tr:hover td {
+  background: rgba(237, 229, 209, 0.35);
+}
+
+.clinical-prose .flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.85rem 0 1.25rem;
+  font-size: 0.86rem;
+}
+
+.clinical-prose .flow span.step {
+  border: 1px solid var(--line-strong);
+  background: var(--paper-raised);
+  padding: 0.35rem 0.8rem;
+  border-radius: 9999px;
+  font-weight: 500;
+  box-shadow: 0 1px 0 rgba(36, 27, 18, 0.05);
+}
+
+.clinical-prose .flow span.arrow {
+  color: var(--ochre);
+  font-weight: 600;
+}
+
+.clinical-prose .callout {
+  border-left: 3.5px solid var(--brick);
+  background: #fbefe8;
+  padding: 0.9rem 1.1rem;
+  font-size: 0.91rem;
+  border-radius: 0 8px 8px 0;
+  margin: 1rem 0;
+  color: #4f2218;
+}
+
+.clinical-prose .callout.good {
+  border-left-color: var(--sage-deep);
+  background: #eef1e4;
+  color: #2c361c;
+}
+
+/* ---------- Print Stylesheet for Field Dosage Sheets ---------- */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-full {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  .clinical-prose table.data-table {
+    display: table;
+    break-inside: avoid;
+    border: 1px solid #999;
+  }
+
+  .section-block {
+    break-inside: avoid;
+  }
+}
