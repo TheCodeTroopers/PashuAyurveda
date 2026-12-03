@@ -16,9 +16,11 @@ import {
   AuthSessionState,
   ClinicalEntry,
   ROLE_META,
+  SourceDocument,
   UserProfile,
   UserRole,
 } from "@/lib/types";
+import { DriveImportManager } from "./DriveImportManager";
 import {
   importBackupEntriesAction,
   seedDefaultEntriesAction,
@@ -31,6 +33,7 @@ interface AdminConsoleClientProps {
   profiles: UserProfile[];
   entries: ClinicalEntry[];
   auditLogs: AuditLog[];
+  sourceDocuments: SourceDocument[];
   dbEmpty: boolean;
 }
 
@@ -41,6 +44,7 @@ export function AdminConsoleClient({
   profiles,
   entries,
   auditLogs,
+  sourceDocuments,
   dbEmpty,
 }: AdminConsoleClientProps) {
   const [isPending, startTransition] = useTransition();
@@ -138,6 +142,12 @@ export function AdminConsoleClient({
           })}
         </div>
       </section>
+
+      {/* Google Drive Document Import */}
+      <DriveImportManager
+        session={session}
+        initialDocuments={sourceDocuments}
+      />
 
       {/* Database Seed & Backup Controls */}
       <section className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-6 space-y-4">

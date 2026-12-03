@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "outDir": ".test-dist",
+    "rootDir": "."
+  },
+  "include": [
+    "tests/**/*.ts",
+    "src/lib/drive/**/*.ts",
+    "src/lib/ingestion/import-service.ts",
+    "src/lib/rate-limit.ts",
+    "src/lib/sanitize.ts",
+    "src/lib/types.ts",
+    "src/lib/seed-data.ts"
+  ]
+}

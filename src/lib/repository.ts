@@ -8,6 +8,7 @@ import {
   EntryImage,
   EntrySection,
   EntryStatus,
+  SourceDocument,
   UserProfile,
 } from "./types";
 
@@ -221,4 +222,23 @@ export async function listAuditLogs(limit = 50): Promise<AuditLog[]> {
     .limit(limit);
 
   return (data as AuditLog[] | null) ?? [];
+}
+
+export async function listSourceDocuments(
+  limit = 100
+): Promise<SourceDocument[]> {
+  if (!isSupabaseConfigured()) return [];
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return [];
+
+  const { data, error } = await supabase
+    .from("source_documents")
+    .select(
+      "id, filename, drive_file_id, drive_web_view_link, mime_type, file_size, checksum, storage_path, page_count, processing_status, uploaded_by, created_at, updated_at"
+    )
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (error || !data) return [];
+  return data as SourceDocument[];
 }

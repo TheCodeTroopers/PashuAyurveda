@@ -34,7 +34,21 @@ A Next.js + Supabase rebuild of [Pashu Ayurveda — A Working Reference](https:/
    Without `.env.local`, the app runs in Local Preview mode using Dr. Ravi Bhat's 8 seeded clinical protocols and includes a 4-role RBAC preview switcher in the top-right account modal.
 
 3. **Connect Supabase (Production Persistence & Auth)**:
-   - Copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-   - Open your Supabase SQL Editor and run [`supabase/migrations/001_initial_schema.sql`](./supabase/migrations/001_initial_schema.sql).
+   - Copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
+   - Open your Supabase SQL Editor and run [`supabase/migrations/001_initial_schema.sql`](./supabase/migrations/001_initial_schema.sql), [`supabase/migrations/002_document_ingestion_schema.sql`](./supabase/migrations/002_document_ingestion_schema.sql), and [`supabase/migrations/003_drive_oauth_connections.sql`](./supabase/migrations/003_drive_oauth_connections.sql).
    - Sign up in the app — the **very first registered user** is automatically assigned the `admin` role by the `handle_new_user` database trigger.
    - Visit `/admin` and click **Seed / Sync Default 8 Entries to Supabase** to populate Postgres with all clinical monographs.
+
+4. **Configure Google Drive OAuth 2.0 (Stage 3)**:
+   - In Google Cloud Console, enable the **Google Drive API**.
+   - Configure the **OAuth consent screen** (add yourself as a Test User if External / Testing) and add the read-only scope `https://www.googleapis.com/auth/drive.readonly`.
+   - Create an **OAuth Client ID (Web application)** and add `<your-origin>/api/drive/oauth/callback` (e.g. `http://localhost:3000/api/drive/oauth/callback`) as an **Authorized redirect URI**.
+   - Add `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (and optionally `GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY`) to `.env.local`.
+   - Visit `/admin`, click **Connect Google Drive**, choose your Pashu Ayurveda folder, and import PDF/DOCX sources into the private `source-documents` bucket.
+
+## Scripts
+
+- `npm run dev` — Start development server
+- `npm run build` — Production build
+- `npm run lint` — ESLint checks
+- `npm test` — Run Stage 3 unit & integration tests (`tests/stage3-drive-import.test.ts`)

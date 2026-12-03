@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+/.test-dist/
 
 # next.js
 /.next/
@@ -30,8 +31,9 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files (keep .env.example tracked; never commit .env.local or secrets)
 .env*
+!.env.example
 .env.local
 
 # vercel

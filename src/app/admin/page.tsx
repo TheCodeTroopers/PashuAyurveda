@@ -5,6 +5,7 @@ import {
   listAllProfiles,
   listAuditLogs,
   listEntries,
+  listSourceDocuments,
 } from "@/lib/repository";
 import { canManageUsers } from "@/lib/types";
 import { SiteShell } from "@/components/SiteShell";
@@ -41,11 +42,12 @@ export default async function AdminPage() {
     );
   }
 
-  const [{ entries: allEntries, dbEmpty }, profiles, auditLogs] =
+  const [{ entries: allEntries, dbEmpty }, profiles, auditLogs, sourceDocuments] =
     await Promise.all([
       listEntries({ includeNonPublished: true }),
       listAllProfiles(),
       listAuditLogs(40),
+      listSourceDocuments(100),
     ]);
 
   return (
@@ -55,6 +57,7 @@ export default async function AdminPage() {
         profiles={profiles}
         entries={allEntries}
         auditLogs={auditLogs}
+        sourceDocuments={sourceDocuments}
         dbEmpty={dbEmpty}
       />
     </SiteShell>

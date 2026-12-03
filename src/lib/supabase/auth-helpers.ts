@@ -66,11 +66,15 @@ export async function getServerSessionState(): Promise<AuthSessionState> {
     };
   }
 
-  const { data: profileData } = await supabase
+  const { data: profileData, error: profileError } = await supabase
     .from("profiles")
     .select("*")
     .eq("id", user.id)
     .maybeSingle();
+
+  if (profileError) {
+    console.warn("Failed to fetch user profile for RBAC:", profileError.message);
+  }
 
   const profile = (profileData as UserProfile | null) ?? null;
   const role: UserRole =
