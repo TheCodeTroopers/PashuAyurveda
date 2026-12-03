@@ -6,7 +6,12 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { DEMO_ROLE_COOKIE, getServerSessionState } from "@/lib/supabase/auth-helpers";
 import { SEED_ENTRIES } from "@/lib/seed-data";
-import { plainTextToClinicalHtml, sanitizeClinicalHtml, slugifyTitle } from "@/lib/sanitize";
+import {
+  normalizeSectionSourceRefs,
+  plainTextToClinicalHtml,
+  sanitizeClinicalHtml,
+  slugifyTitle,
+} from "@/lib/sanitize";
 import {
   canCreateEntry,
   canDeleteEntry,
@@ -189,10 +194,14 @@ export async function saveEntryAction(
   const slug = slugifyTitle(input.slug?.trim() || title) || `entry-${Date.now()}`;
   const cleanedSections: EntrySection[] = input.sections
     .filter((s) => s.title.trim() || s.html.trim())
-    .map((s) => ({
-      title: s.title.trim() || "Clinical Notes",
-      html: sanitizeClinicalHtml(s.html),
-    }));
+    .map((s) => {
+      const sources = normalizeSectionSourceRefs(s.sources);
+      return {
+        title: s.title.trim() || "Clinical Notes",
+        html: sanitizeClinicalHtml(s.html),
+        ...(sources ? { sources } : {}),
+      };
+    });
 
   // Enforce RBAC status boundaries
   let requestedStatus: EntryStatus = input.status;
@@ -604,10 +613,14 @@ export async function importBackupEntriesAction(
         : "Disease";
 
     const rawSections = Array.isArray(item.sections) ? item.sections : [];
-    const sections: EntrySection[] = rawSections.map((s: Record<string, unknown>) => ({
-      title: String(s.title || "Notes"),
-      html: plainTextToClinicalHtml(String(s.html || "")),
-    }));
+    const sections: EntrySection[] = rawSections.map((s: Record<string, unknown>) => {
+      const sources = normalizeSectionSourceRefs(s.sources);
+      return {
+        title: String(s.title || "Notes"),
+        html: plainTextToClinicalHtml(String(s.html || "")),
+        ...(sources ? { sources } : {}),
+      };
+    });
 
     const rawImages = Array.isArray(item.images) ? item.images : [];
     const images: EntryImage[] = rawImages.map((img: unknown) =>

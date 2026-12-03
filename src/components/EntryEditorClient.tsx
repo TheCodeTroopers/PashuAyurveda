@@ -175,6 +175,7 @@ export function EntryEditorClient({
     const normalizedSections = sections.map((s) => ({
       title: s.title,
       html: plainTextToClinicalHtml(s.html),
+      ...(s.sources?.length ? { sources: s.sources } : {}),
     }));
 
     startTransition(async () => {

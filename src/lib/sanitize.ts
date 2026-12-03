@@ -1,3 +1,5 @@
+import type { SectionSourceRef } from "./types";
+
 const ALLOWED_TAGS = new Set([
   "p",
   "br",
@@ -141,4 +143,48 @@ export function slugifyTitle(title: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
+}
+
+/**
+ * Validates and normalizes optional section-level document source citations.
+ * Returns undefined when no valid source references are present so existing
+ * manually authored sections retain their compact `{ title, html }` shape.
+ */
+export function normalizeSectionSourceRefs(
+  raw: unknown
+): SectionSourceRef[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+
+  const cleaned: SectionSourceRef[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const sourceDocumentId = String(obj.source_document_id ?? "").trim();
+    const documentTitle = String(obj.document_title ?? "").trim();
+    if (!sourceDocumentId || !documentTitle) continue;
+
+    const ref: SectionSourceRef = {
+      source_document_id: sourceDocumentId,
+      document_title: documentTitle,
+    };
+
+    if (Array.isArray(obj.page_numbers)) {
+      const nums = obj.page_numbers
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n >= 1);
+      if (nums.length > 0) ref.page_numbers = nums;
+    }
+
+    if (typeof obj.page_range === "string" && obj.page_range.trim()) {
+      ref.page_range = obj.page_range.trim();
+    }
+
+    if (typeof obj.excerpt === "string" && obj.excerpt.trim()) {
+      ref.excerpt = obj.excerpt.trim();
+    }
+
+    cleaned.push(ref);
+  }
+
+  return cleaned.length > 0 ? cleaned : undefined;
 }
