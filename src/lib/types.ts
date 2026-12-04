@@ -253,12 +253,16 @@ export type IngestionJobStatus =
 export type IngestionStage =
   | "init"
   | "downloading"
+  | "validating"
   | "extracting"
+  | "ocr"
   | "segmenting"
+  | "saving"
   | "matching"
   | "structuring"
   | "staging"
-  | "done";
+  | "done"
+  | "completed";
 
 export interface IngestionJob {
   id: string;
@@ -268,11 +272,22 @@ export interface IngestionJob {
   current_stage: IngestionStage;
   progress: number;
   retry_count: number;
+  max_retries?: number;
+  worker_id?: string | null;
+  lease_expires_at?: string | null;
+  last_heartbeat_at?: string | null;
+  failure_stage?: string | null;
+  extraction_metadata?: Record<string, unknown>;
   error_details: Record<string, unknown>;
   triggered_by: string | null;
   started_at: string | null;
   completed_at: string | null;
   created_at: string;
+}
+
+export interface SourceDocumentWithJob extends SourceDocument {
+  latest_job?: IngestionJob | null;
+  segment_count?: number;
 }
 
 export interface DocumentSegment {

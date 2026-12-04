@@ -19,6 +19,11 @@ import {
   Unlink,
   FolderCheck,
   Search,
+  Play,
+  Eye,
+  X,
+  ScanText,
+  Layers,
 } from "lucide-react";
 import type {
   DocumentImportResult,
@@ -27,12 +32,18 @@ import type {
   DriveBrowseResult,
   DriveConnectionStatus,
 } from "@/lib/drive/types";
-import type { AuthSessionState, SourceDocument } from "@/lib/types";
+import type {
+  AuthSessionState,
+  DocumentSegment,
+  IngestionJob,
+  SourceDocument,
+  SourceDocumentWithJob,
+} from "@/lib/types";
 import { useToast } from "./ToastContext";
 
 interface DriveImportManagerProps {
   session: AuthSessionState;
-  initialDocuments: SourceDocument[];
+  initialDocuments: SourceDocumentWithJob[];
 }
 
 interface Breadcrumb {
@@ -92,10 +103,21 @@ export function DriveImportManager({
 
   // Imported documents ledger
   const [importedDocs, setImportedDocs] =
-    useState<SourceDocument[]>(initialDocuments);
+    useState<SourceDocumentWithJob[]>(initialDocuments);
   const [docsLoading, setDocsLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [processingDocId, setProcessingDocId] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+
+  // Segments inspection modal
+  const [segmentsModalOpen, setSegmentsModalOpen] = useState(false);
+  const [segmentsModalLoading, setSegmentsModalLoading] = useState(false);
+  const [segmentsModalError, setSegmentsModalError] = useState<string | null>(null);
+  const [segmentsModalData, setSegmentsModalData] = useState<{
+    document: SourceDocument;
+    latestJob: IngestionJob | null;
+    segments: DocumentSegment[];
+  } | null>(null);
 
   const { showToast } = useToast();
   const canUseLiveApi = session.configured && !session.isDemoPreview;
@@ -106,7 +128,9 @@ export function DriveImportManager({
     try {
       const res = await fetch("/api/drive/documents", { cache: "no-store" });
       if (res.ok) {
-        const data = (await res.json()) as { documents?: SourceDocument[] };
+        const data = (await res.json()) as {
+          documents?: SourceDocumentWithJob[];
+        };
         if (Array.isArray(data.documents)) {
           setImportedDocs(data.documents);
         }
@@ -469,6 +493,99 @@ export function DriveImportManager({
       window.open(data.signedUrl, "_blank", "noopener,noreferrer");
     } finally {
       setDownloadingId(null);
+    }
+  };
+
+  const hasActiveJobs = useMemo(
+    () =>
+      importedDocs.some(
+        (doc) =>
+          doc.processing_status === "queued" ||
+          doc.processing_status === "processing" ||
+          doc.latest_job?.status === "queued" ||
+          doc.latest_job?.status === "running"
+      ),
+    [importedDocs]
+  );
+
+  // Hydrate latest job telemetry and segment counts on mount
+  useEffect(() => {
+    if (!canUseLiveApi) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/drive/documents", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          documents?: SourceDocumentWithJob[];
+        };
+        if (!cancelled && Array.isArray(data.documents)) {
+          setImportedDocs(data.documents);
+        }
+      } catch {
+        // Ignore transient background refresh failure on initial mount
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canUseLiveApi]);
+
+  // Poll every 5s only while at least one extraction job is queued or running
+  useEffect(() => {
+    if (!canUseLiveApi || !hasActiveJobs) return;
+    const timer = window.setInterval(() => {
+      void refreshImportedDocs();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [canUseLiveApi, hasActiveJobs, refreshImportedDocs]);
+
+  const handleQueueProcess = async (docId: string, filename: string) => {
+    if (!canUseLiveApi) return;
+    setProcessingDocId(docId);
+    try {
+      const res = await fetch(`/api/drive/documents/${docId}/process`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error ?? "Failed to queue document extraction.", "error");
+        await refreshImportedDocs();
+        return;
+      }
+      showToast(`Queued extraction job for "${filename}".`, "success");
+      await refreshImportedDocs();
+    } catch {
+      showToast("Network error while queueing extraction job.", "error");
+    } finally {
+      setProcessingDocId(null);
+    }
+  };
+
+  const handleOpenSegments = async (docId: string) => {
+    if (!canUseLiveApi) return;
+    setSegmentsModalOpen(true);
+    setSegmentsModalLoading(true);
+    setSegmentsModalError(null);
+    setSegmentsModalData(null);
+    try {
+      const res = await fetch(`/api/drive/documents/${docId}/segments`, {
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setSegmentsModalError(data.error ?? "Failed to load extracted segments.");
+        return;
+      }
+      setSegmentsModalData({
+        document: data.document as SourceDocument,
+        latestJob: (data.latestJob as IngestionJob | null) ?? null,
+        segments: (data.segments ?? []) as DocumentSegment[],
+      });
+    } catch {
+      setSegmentsModalError("Network error while loading extracted segments.");
+    } finally {
+      setSegmentsModalLoading(false);
     }
   };
 
@@ -1052,62 +1169,354 @@ export function DriveImportManager({
                 <tr className="border-b border-[var(--line-strong)] bg-[var(--paper)] uppercase text-[var(--ink-soft)]">
                   <th className="py-2.5 pl-3 pr-4">Filename</th>
                   <th className="py-2.5 pr-4">Size</th>
-                  <th className="py-2.5 pr-4">SHA-256</th>
-                  <th className="py-2.5 pr-4">Status</th>
+                  <th className="py-2.5 pr-4">Extraction &amp; Progress</th>
+                  <th className="py-2.5 pr-4">Segments</th>
                   <th className="py-2.5 pr-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--line)]">
-                {importedDocs.map((doc) => (
-                  <tr key={doc.id}>
-                    <td className="py-2.5 pl-3 pr-4 font-medium">
-                      {doc.filename}
-                    </td>
-                    <td className="py-2.5 pr-4 whitespace-nowrap text-[var(--ink-soft)]">
-                      {formatBytes(doc.file_size)}
-                    </td>
-                    <td
-                      className="py-2.5 pr-4 font-mono text-[11px] text-[var(--ink-soft)]"
-                      title={doc.checksum}
-                    >
-                      {doc.checksum.slice(0, 12)}&hellip;
-                    </td>
-                    <td className="py-2.5 pr-4">
-                      <span className="rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2 py-0.5 text-[11px]">
-                        {doc.processing_status}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-3 text-right whitespace-nowrap space-x-2">
-                      {doc.drive_web_view_link && (
-                        <a
-                          href={doc.drive_web_view_link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                {importedDocs.map((doc) => {
+                  const job = doc.latest_job ?? null;
+                  const segCount = doc.segment_count ?? 0;
+                  const meta = (job?.extraction_metadata ?? {}) as {
+                    ocr_used?: boolean;
+                    ocr_page_count?: number;
+                  };
+                  const errMsg =
+                    typeof job?.error_details?.message === "string"
+                      ? job.error_details.message
+                      : null;
+                  const isQueuedOrRunning =
+                    doc.processing_status === "queued" ||
+                    doc.processing_status === "processing" ||
+                    job?.status === "queued" ||
+                    job?.status === "running";
+                  const canQueue =
+                    !isQueuedOrRunning &&
+                    doc.processing_status !== "archived" &&
+                    (doc.processing_status === "pending" ||
+                      doc.processing_status === "failed" ||
+                      doc.processing_status === "extracted");
+
+                  return (
+                    <tr key={doc.id} className="align-top">
+                      <td className="py-3 pl-3 pr-4">
+                        <div className="font-medium text-[var(--ink)]">
+                          {doc.filename}
+                        </div>
+                        <div
+                          className="font-mono text-[10px] text-[var(--ink-soft)] mt-0.5"
+                          title={doc.checksum}
                         >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>Drive</span>
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        disabled={downloadingId === doc.id || !canUseLiveApi}
-                        onClick={() => handleSecureDownload(doc.id)}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--paper-subtle)] disabled:opacity-50"
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>
-                          {downloadingId === doc.id ? "Signing..." : "Download"}
-                        </span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                          sha256: {doc.checksum.slice(0, 12)}&hellip;
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap text-[var(--ink-soft)]">
+                        <div>{formatBytes(doc.file_size)}</div>
+                        {doc.page_count != null && (
+                          <div className="text-[10px]">{doc.page_count} page(s)</div>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4 min-w-[210px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                              doc.processing_status === "extracted"
+                                ? "border-[#6E7A4C]/45 bg-[#EFF2E6] text-[#44502A]"
+                                : doc.processing_status === "failed"
+                                  ? "border-[#A2503C]/45 bg-[#FBEFE8] text-[#843826]"
+                                  : isQueuedOrRunning
+                                    ? "border-[#BE7A2B]/45 bg-[#FBF2E4] text-[#8C5416]"
+                                    : "border-[var(--line-strong)] bg-[var(--paper)] text-[var(--ink)]"
+                            }`}
+                          >
+                            {doc.processing_status}
+                          </span>
+                          {meta.ocr_used && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full border border-[#6E7A4C]/45 bg-[#EFF2E6] px-2 py-0.5 text-[10px] font-medium text-[#44502A]"
+                              title="Tesseract OCR fallback was applied to low-text pages"
+                            >
+                              <ScanText className="w-3 h-3" />
+                              <span>
+                                OCR
+                                {typeof meta.ocr_page_count === "number" &&
+                                meta.ocr_page_count > 0
+                                  ? ` (${meta.ocr_page_count}p)`
+                                  : ""}
+                              </span>
+                            </span>
+                          )}
+                          {job && job.retry_count > 0 && (
+                            <span className="text-[10px] text-[var(--ink-soft)]">
+                              retry {job.retry_count}/{job.max_retries ?? 3}
+                            </span>
+                          )}
+                        </div>
+
+                        {isQueuedOrRunning && job && (
+                          <div className="mt-1.5 space-y-1">
+                            <div className="flex items-center justify-between text-[10px] text-[var(--ink-soft)]">
+                              <span>Stage: {job.current_stage}</span>
+                              <span>{job.progress}%</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-[var(--line)] overflow-hidden">
+                              <div
+                                className="h-full bg-[var(--sage-deep)] transition-all"
+                                style={{
+                                  width: `${Math.max(5, Math.min(100, job.progress))}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {doc.processing_status === "failed" && errMsg && (
+                          <div className="mt-1 text-[11px] text-[#843826] max-w-xs">
+                            {job?.failure_stage ? `[${job.failure_stage}] ` : ""}
+                            {errMsg}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap text-[var(--ink-soft)]">
+                        {segCount > 0 ? (
+                          <span className="inline-flex items-center gap-1 font-medium text-[var(--ink)]">
+                            <Layers className="w-3.5 h-3.5 text-[var(--sage-deep)]" />
+                            <span>{segCount}</span>
+                          </span>
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-3 text-right whitespace-nowrap">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {canQueue && canUseLiveApi && (
+                            <button
+                              type="button"
+                              disabled={processingDocId === doc.id}
+                              onClick={() =>
+                                handleQueueProcess(doc.id, doc.filename)
+                              }
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium disabled:opacity-50 ${
+                                doc.processing_status === "failed"
+                                  ? "border border-[var(--brick)]/50 bg-[#FBEFE8] text-[var(--brick)] hover:bg-[var(--brick)] hover:text-white"
+                                  : doc.processing_status === "extracted"
+                                    ? "border border-[var(--line-strong)] bg-[var(--paper)] hover:bg-[var(--paper-subtle)]"
+                                    : "bg-[var(--sage-deep)] text-white hover:opacity-90"
+                              }`}
+                            >
+                              {processingDocId === doc.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : doc.processing_status === "failed" ||
+                                doc.processing_status === "extracted" ? (
+                                <RotateCcw className="w-3 h-3" />
+                              ) : (
+                                <Play className="w-3 h-3" />
+                              )}
+                              <span>
+                                {processingDocId === doc.id
+                                  ? "Queueing..."
+                                  : doc.processing_status === "failed"
+                                    ? "Retry"
+                                    : doc.processing_status === "extracted"
+                                      ? "Re-run"
+                                      : "Process"}
+                              </span>
+                            </button>
+                          )}
+
+                          {(segCount > 0 ||
+                            doc.processing_status === "extracted") &&
+                            canUseLiveApi && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenSegments(doc.id)}
+                                className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--paper-subtle)]"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>Segments</span>
+                              </button>
+                            )}
+
+                          {doc.drive_web_view_link && (
+                            <a
+                              href={doc.drive_web_view_link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-1.5 py-1 text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>Drive</span>
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            disabled={downloadingId === doc.id || !canUseLiveApi}
+                            onClick={() => handleSecureDownload(doc.id)}
+                            className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--paper-subtle)] disabled:opacity-50"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>
+                              {downloadingId === doc.id
+                                ? "Signing..."
+                                : "Download"}
+                            </span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {/* Extracted Segments Viewer Modal */}
+      {segmentsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Extracted Document Segments"
+        >
+          <div className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] shadow-xl overflow-hidden">
+            <div className="flex items-start justify-between gap-4 border-b border-[var(--line)] bg-[var(--paper)] px-6 py-4">
+              <div>
+                <h4 className="font-serif text-lg font-semibold text-[var(--ink)]">
+                  {segmentsModalData?.document.filename ??
+                    "Extracted Document Segments"}
+                </h4>
+                {segmentsModalData && (
+                  <p className="text-xs text-[var(--ink-soft)] mt-0.5">
+                    {segmentsModalData.segments.length} segment(s)
+                    {" · "}
+                    {segmentsModalData.document.page_count != null
+                      ? `${segmentsModalData.document.page_count} page(s)`
+                      : "Reflowable layout (no fixed pages)"}
+                    {Boolean(
+                      segmentsModalData.latestJob?.extraction_metadata?.ocr_used
+                    ) && " · OCR fallback applied"}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSegmentsModalOpen(false)}
+                className="rounded-full p-1.5 text-[var(--ink-soft)] hover:bg-[var(--paper-subtle)] hover:text-[var(--ink)]"
+                aria-label="Close segments modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {segmentsModalLoading ? (
+                <div className="flex items-center justify-center py-12 text-xs text-[var(--ink-soft)] gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Loading extracted segments...</span>
+                </div>
+              ) : segmentsModalError ? (
+                <div className="rounded-xl border border-[#A2503C]/40 bg-[#FBEFE8] px-4 py-3 text-xs text-[#843826]">
+                  {segmentsModalError}
+                </div>
+              ) : segmentsModalData && segmentsModalData.segments.length === 0 ? (
+                <p className="text-xs text-[var(--ink-soft)] italic">
+                  No extracted segments found for this document yet.
+                </p>
+              ) : (
+                segmentsModalData?.segments.map((seg) => {
+                  const blocks = Array.isArray(
+                    (seg.structured_extraction as { blocks?: unknown[] })
+                      ?.blocks
+                  )
+                    ? ((
+                        seg.structured_extraction as {
+                          blocks: Array<{
+                            type?: string;
+                            rows?: string[][];
+                          }>;
+                        }
+                      ).blocks ?? [])
+                    : [];
+                  const tables = blocks.filter(
+                    (b) => b.type === "table" && Array.isArray(b.rows)
+                  );
+                  const pageLabel =
+                    seg.start_page != null && seg.end_page != null
+                      ? seg.start_page === seg.end_page
+                        ? `Page ${seg.start_page}`
+                        : `Pages ${seg.start_page}–${seg.end_page}`
+                      : "DOCX (no fixed page)";
+
+                  return (
+                    <div
+                      key={seg.id}
+                      className="rounded-xl border border-[var(--line-strong)] bg-[var(--paper)] p-4 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded bg-[var(--paper-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold">
+                            #{seg.segment_order + 1}
+                          </span>
+                          <span className="font-serif text-sm font-semibold text-[var(--ink)]">
+                            {seg.detected_heading || "Untitled Section"}
+                          </span>
+                        </div>
+                        <span className="rounded-full border border-[var(--line)] bg-[var(--paper-raised)] px-2.5 py-0.5 text-[11px] text-[var(--ink-soft)]">
+                          {pageLabel}
+                        </span>
+                      </div>
+
+                      <div className="rounded-lg border border-[var(--line)] bg-[var(--paper-raised)] p-3 text-xs leading-relaxed whitespace-pre-wrap text-[var(--ink)]">
+                        {seg.extracted_text}
+                      </div>
+
+                      {tables.map((tbl, tIdx) => (
+                        <div
+                          key={tIdx}
+                          className="overflow-x-auto rounded-lg border border-[var(--line)]"
+                        >
+                          <table className="w-full text-left border-collapse text-[11px]">
+                            <tbody>
+                              {(tbl.rows ?? []).map((row, rIdx) => (
+                                <tr
+                                  key={rIdx}
+                                  className={
+                                    rIdx === 0
+                                      ? "bg-[var(--paper-subtle)] font-semibold border-b border-[var(--line)]"
+                                      : "border-b border-[var(--line)] last:border-b-0"
+                                  }
+                                >
+                                  {row.map((cell, cIdx) => (
+                                    <td key={cIdx} className="px-2.5 py-1.5">
+                                      {cell}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ))}
+
+                      <details className="text-[11px] text-[var(--ink-soft)]">
+                        <summary className="cursor-pointer hover:text-[var(--ink)]">
+                          Inspect structured JSON payload
+                        </summary>
+                        <pre className="mt-2 max-h-48 overflow-auto rounded-lg border border-[var(--line)] bg-[var(--paper-raised)] p-2.5 font-mono text-[10px]">
+                          {JSON.stringify(seg.structured_extraction, null, 2)}
+                        </pre>
+                      </details>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

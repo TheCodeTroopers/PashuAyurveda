@@ -14,6 +14,13 @@
 /coverage
 /.test-dist/
 
+# python extractor virtualenv & caches
+pashu-ayurveda-extractor/.venv/
+pashu-ayurveda-extractor/__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
 # next.js
 /.next/
 /out/

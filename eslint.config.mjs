@@ -12,6 +12,7 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     ".test-dist/**",
+    "pashu-ayurveda-extractor/**",
     "next-env.d.ts",
   ]),
 ]);
