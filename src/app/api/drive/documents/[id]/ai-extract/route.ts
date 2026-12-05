@@ -5,6 +5,7 @@ import {
   type AIJobQueueSourceDoc,
   type AIJobQueueStorePort,
 } from "@/lib/ingestion/ai-job-service";
+import { triggerExtractorWakeup } from "@/lib/ingestion/wake-worker";
 import type { AIExtractionJob } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -125,5 +126,6 @@ export async function POST(
     );
   }
 
+  await triggerExtractorWakeup();
   return NextResponse.json({ job: result.job }, { status: 201 });
 }

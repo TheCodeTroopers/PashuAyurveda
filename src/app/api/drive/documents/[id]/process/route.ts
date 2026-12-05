@@ -5,6 +5,7 @@ import {
   type JobQueueSourceRecord,
   type JobQueueStorePort,
 } from "@/lib/ingestion/job-service";
+import { triggerExtractorWakeup } from "@/lib/ingestion/wake-worker";
 import type { IngestionJob } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -114,5 +115,6 @@ export async function POST(
     );
   }
 
+  await triggerExtractorWakeup();
   return NextResponse.json({ job: result.job }, { status: 201 });
 }

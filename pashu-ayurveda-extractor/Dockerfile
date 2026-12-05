@@ -23,11 +23,12 @@ RUN useradd --create-home --shell /bin/bash extractor \
     && chown -R extractor:extractor /app
 USER extractor
 
+ENV RUN_EMBEDDED_WORKERS=true
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8000\")}/health', timeout=3)"
 
-# Default container entrypoint serves the FastAPI health/internal API.
-# Override CMD with `python -m app.worker.runner` for the polling worker process.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Starts FastAPI on $PORT plus embedded Stage 4 & Stage 5A polling threads for single-container free tiers (e.g. Render Web Service).
+CMD ["python", "-m", "app.server"]
