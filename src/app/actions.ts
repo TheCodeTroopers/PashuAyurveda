@@ -13,11 +13,8 @@ import {
   slugifyTitle,
 } from "@/lib/sanitize";
 import {
-  canCreateEntry,
-  canDeleteEntry,
-  canEditEntry,
-  canManageUsers,
-  canReviewEntry,
+  isAdmin,
+  normalizeUserRole,
   ClinicalEntry,
   EntryCategory,
   EntryImage,
@@ -203,20 +200,13 @@ export async function saveEntryAction(
       };
     });
 
-  // Enforce RBAC status boundaries
-  let requestedStatus: EntryStatus = input.status;
-  if (session.role === "editor") {
-    if (requestedStatus === "published" || requestedStatus === "archived") {
-      requestedStatus = "in_review";
-    }
-  } else if (session.role === "viewer") {
-    return { ok: false, message: "Viewers do not have permission to author or edit entries." };
+  // Strictly enforce two-role boundary: Admin only for authoring/editing entries
+  if (!isAdmin(session.role)) {
+    return { ok: false, message: "Only Administrators can author or edit entries." };
   }
+  const requestedStatus: EntryStatus = input.status;
 
   if (!input.id) {
-    if (!canCreateEntry(session.role)) {
-      return { ok: false, message: "Only editors and administrators can create new entries." };
-    }
 
     const payload = {
       slug,
@@ -281,10 +271,10 @@ export async function saveEntryAction(
   }
 
   const existingEntry = existing as ClinicalEntry;
-  if (!canEditEntry(session.role, existingEntry)) {
+  if (!isAdmin(session.role)) {
     return {
       ok: false,
-      message: "Your current role cannot edit entries in this workflow status.",
+      message: "Only Administrators can update entries.",
     };
   }
 
@@ -351,20 +341,11 @@ export async function transitionEntryStatusAction(params: {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return { ok: false, message: "Supabase unavailable." };
 
-  if (
-    (params.status === "published" || params.status === "archived") &&
-    !canReviewEntry(session.role)
-  ) {
+  if (!isAdmin(session.role)) {
     return {
       ok: false,
-      message: "Only Clinical Reviewers and Administrators can publish or archive entries.",
+      message: "Only Administrators can transition entry status.",
     };
-  }
-
-  if (params.status === "draft" || params.status === "in_review") {
-    if (session.role === "viewer") {
-      return { ok: false, message: "Insufficient permissions." };
-    }
   }
 
   const updates: Record<string, unknown> = {
@@ -424,10 +405,10 @@ export async function deleteEntryAction(id: string): Promise<ActionResult> {
   if (!existing) return { ok: false, message: "Entry not found." };
   const entry = existing as ClinicalEntry;
 
-  if (!canDeleteEntry(session.role, entry, session.user.id)) {
+  if (!isAdmin(session.role)) {
     return {
       ok: false,
-      message: "Only Administrators (or the author on their own draft) can delete entries.",
+      message: "Only Administrators can delete entries.",
     };
   }
 
@@ -493,7 +474,7 @@ export async function updateUserRoleAction(
   newRole: UserRole
 ): Promise<ActionResult> {
   const session = await getServerSessionState();
-  if (!session.user || !canManageUsers(session.role)) {
+  if (!session.user || !isAdmin(session.role)) {
     return { ok: false, message: "Only Administrators can modify user roles." };
   }
   if (!isSupabaseConfigured()) {
@@ -503,14 +484,29 @@ export async function updateUserRoleAction(
   const supabase = await createServerSupabaseClient();
   if (!supabase) return { ok: false, message: "Supabase unavailable." };
 
-  const { data, error } = await supabase
+  const normalizedRole = normalizeUserRole(newRole);
+  let { data, error } = await supabase
     .from("profiles")
-    .update({ role: newRole })
+    .update({ role: normalizedRole })
     .eq("id", targetUserId)
     .select("id, email, role")
     .single();
 
-  if (error) return { ok: false, message: error.message };
+  // Compatibility fallback before migration 008 alters profiles_role_check
+  if (error && normalizedRole === "user" && error.code === "23514") {
+    const retry = await supabase
+      .from("profiles")
+      .update({ role: "viewer" })
+      .eq("id", targetUserId)
+      .select("id, email, role")
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error || !data) {
+    return { ok: false, message: error?.message ?? "Role update failed." };
+  }
 
   await writeAuditLog({
     actorId: session.user.id,
@@ -518,16 +514,16 @@ export async function updateUserRoleAction(
     action: "profile.role_change",
     targetType: "profile",
     targetId: targetUserId,
-    details: { target_email: data.email, new_role: newRole },
+    details: { target_email: data.email, new_role: normalizedRole },
   });
 
   revalidatePath("/admin");
-  return { ok: true, message: `Updated ${data.email} to ${newRole}.` };
+  return { ok: true, message: `Updated ${data.email} to ${normalizedRole}.` };
 }
 
 export async function seedDefaultEntriesAction(): Promise<ActionResult> {
   const session = await getServerSessionState();
-  if (!session.user || !canManageUsers(session.role)) {
+  if (!session.user || !isAdmin(session.role)) {
     return { ok: false, message: "Only Administrators can seed the clinical repository." };
   }
   if (!isSupabaseConfigured()) {
@@ -580,7 +576,7 @@ export async function importBackupEntriesAction(
   rawJson: string
 ): Promise<ActionResult> {
   const session = await getServerSessionState();
-  if (!session.user || !canManageUsers(session.role)) {
+  if (!session.user || !isAdmin(session.role)) {
     return { ok: false, message: "Only Administrators can import backups." };
   }
   if (!isSupabaseConfigured()) {

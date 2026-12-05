@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getServerSessionState } from "@/lib/supabase/auth-helpers";
 import {
   getEntryBySlug,
+  getEntrySourcesByEntryId,
   getUserBookmarkIds,
   listEntries,
 } from "@/lib/repository";
@@ -33,8 +34,11 @@ export default async function EntryDetailPage({
     notFound();
   }
 
-  const { entries } = await listEntries({ includeNonPublished: false });
-  const bookmarkedIds = await getUserBookmarkIds(session.user?.id ?? null);
+  const [{ entries }, bookmarkedIds, entrySources] = await Promise.all([
+    listEntries({ includeNonPublished: false }),
+    getUserBookmarkIds(session.user?.id ?? null),
+    getEntrySourcesByEntryId(entry.id),
+  ]);
 
   return (
     <SiteShell session={session} entriesForSearch={entries}>
@@ -42,6 +46,7 @@ export default async function EntryDetailPage({
         entry={entry}
         session={session}
         initiallyBookmarked={bookmarkedIds.includes(entry.id)}
+        entrySources={entrySources}
       />
     </SiteShell>
   );

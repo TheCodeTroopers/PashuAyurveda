@@ -180,7 +180,7 @@ const KNOWN_MATERIA_MEDICA: Array<{
 
 export function buildHerbIndex(entries: ClinicalEntry[]): HerbReference[] {
   const publishedOrAll = entries;
-  return KNOWN_MATERIA_MEDICA.map((item) => {
+  const knownRefs: HerbReference[] = KNOWN_MATERIA_MEDICA.map((item) => {
     const matchedEntries: HerbReference["entries"] = [];
 
     for (const entry of publishedOrAll) {
@@ -188,7 +188,8 @@ export function buildHerbIndex(entries: ClinicalEntry[]): HerbReference[] {
       for (const sec of entry.sections) {
         const plain = stripHtmlToText(sec.html);
         const hit = item.aliases.some((alias) =>
-          plain.toLowerCase().includes(alias.toLowerCase())
+          plain.toLowerCase().includes(alias.toLowerCase()) ||
+          entry.title.toLowerCase().includes(alias.toLowerCase())
         );
         if (hit) {
           snippets.push(sec.title);
@@ -213,4 +214,53 @@ export function buildHerbIndex(entries: ClinicalEntry[]): HerbReference[] {
       entries: matchedEntries,
     };
   }).filter((h) => h.entries.length > 0);
+
+  // Also surface standalone botanical/formulation entries stored in Supabase
+  // whose primary title isn't already listed in KNOWN_MATERIA_MEDICA.
+  const knownNamesLower = new Set(
+    KNOWN_MATERIA_MEDICA.flatMap((k) => [
+      k.name.toLowerCase(),
+      ...k.aliases.map((a) => a.toLowerCase()),
+    ])
+  );
+
+  const dynamicBotanicalOrFormulationPattern =
+    /\b(botanical|medicinal plant|herb|bark|rhizome|seed|leaf|roots?|churna|kwatha|kashaya|taila|ghrita|formulation|extract|phytochem|acacia|shikakai)\b/i;
+
+  for (const entry of publishedOrAll) {
+    const titleLower = entry.title.trim().toLowerCase();
+    if (!titleLower || knownNamesLower.has(titleLower)) continue;
+
+    const combinedText = `${entry.title} ${entry.sanskrit_name} ${entry.summary} ${entry.sections
+      .map((s) => `${s.title} ${stripHtmlToText(s.html)}`)
+      .join(" ")}`;
+
+    if (
+      entry.category !== "Disease" &&
+      dynamicBotanicalOrFormulationPattern.test(combinedText)
+    ) {
+      const isFormulation = /\b(churna|kwatha|kashaya|taila|ghrita|formulation|blend|decoction)\b/i.test(
+        entry.title
+      );
+      knownRefs.push({
+        name: entry.title,
+        botanicalOrCommon: entry.sanskrit_name || "Curated Veterinary Entry",
+        kind: isFormulation ? "Polyherbal Formulation" : "Single Herb",
+        primaryActions:
+          entry.summary ||
+          "Source-backed Pashu Ayurveda monograph published from curated repository documents.",
+        entries: [
+          {
+            slug: entry.slug,
+            title: entry.title,
+            icon: entry.icon,
+            category: entry.category,
+            snippets: entry.sections.slice(0, 3).map((s) => s.title),
+          },
+        ],
+      });
+    }
+  }
+
+  return knownRefs;
 }

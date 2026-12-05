@@ -145,7 +145,5 @@ test("Stage 5A: queues AI extraction only for extracted docs with segments and b
 
 test("Stage 5A: enforces admin-only initiating permission", () => {
   assert.equal(canManageUsers("admin"), true);
-  assert.equal(canManageUsers("reviewer"), false);
-  assert.equal(canManageUsers("editor"), false);
-  assert.equal(canManageUsers("viewer"), false);
+  assert.equal(canManageUsers("user"), false);
 });

@@ -178,6 +178,14 @@ test("Stage 4: rejects missing, archived, and unsupported documents + enforces a
       storage_path: "drive/sheet.xlsx",
       processing_status: "pending",
     },
+    {
+      id: "doc-purged",
+      filename: "purged.pdf",
+      mime_type: "application/pdf",
+      checksum: "333",
+      storage_path: "",
+      processing_status: "extracted",
+    },
   ]);
 
   const missing = await queueExtractionJob({
@@ -207,8 +215,15 @@ test("Stage 4: rejects missing, archived, and unsupported documents + enforces a
   assert.equal(badMime.ok, false);
   if (!badMime.ok) assert.equal(badMime.httpStatus, 400);
 
+  const purgedDoc = await queueExtractionJob({
+    documentId: "doc-purged",
+    actorId: "admin-1",
+    actorEmail: "admin@pashu.org",
+    store,
+  });
+  assert.equal(purgedDoc.ok, false);
+  if (!purgedDoc.ok) assert.equal(purgedDoc.code, "SOURCE_FILE_PURGED");
+
   assert.equal(canManageUsers("admin"), true);
-  assert.equal(canManageUsers("editor"), false);
-  assert.equal(canManageUsers("reviewer"), false);
-  assert.equal(canManageUsers("viewer"), false);
+  assert.equal(canManageUsers("user"), false);
 });

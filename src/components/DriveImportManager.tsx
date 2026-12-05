@@ -26,6 +26,7 @@ import {
   ScanText,
   Layers,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import type {
   DocumentImportResult,
@@ -108,6 +109,7 @@ export function DriveImportManager({
     useState<SourceDocumentWithJob[]>(initialDocuments);
   const [docsLoading, setDocsLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [purgingId, setPurgingId] = useState<string | null>(null);
   const [processingDocId, setProcessingDocId] = useState<string | null>(null);
   const [aiExtractingDocId, setAiExtractingDocId] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -496,6 +498,29 @@ export function DriveImportManager({
       window.open(data.signedUrl, "_blank", "noopener,noreferrer");
     } finally {
       setDownloadingId(null);
+    }
+  };
+
+  const handlePurgeStoredFile = async (docId: string, filename: string) => {
+    setPurgingId(docId);
+    try {
+      const res = await fetch(`/api/drive/documents/${docId}/purge`, {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error ?? "Unable to discard stored file.", "error");
+        return;
+      }
+      setImportedDocs((prev) =>
+        prev.map((d) => (d.id === docId ? { ...d, storage_path: "" } : d))
+      );
+      showToast(
+        `Discarded raw file for "${filename}" from Storage (extracted data & citations kept).`,
+        "success"
+      );
+    } finally {
+      setPurgingId(null);
     }
   };
 
@@ -1218,6 +1243,7 @@ export function DriveImportManager({
                     job?.status === "queued" ||
                     job?.status === "running";
                   const canQueue =
+                    Boolean(doc.storage_path) &&
                     !isQueuedOrRunning &&
                     doc.processing_status !== "archived" &&
                     (doc.processing_status === "pending" ||
@@ -1406,19 +1432,49 @@ export function DriveImportManager({
                               <span>Drive</span>
                             </a>
                           )}
-                          <button
-                            type="button"
-                            disabled={downloadingId === doc.id || !canUseLiveApi}
-                            onClick={() => handleSecureDownload(doc.id)}
-                            className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--paper-subtle)] disabled:opacity-50"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>
-                              {downloadingId === doc.id
-                                ? "Signing..."
-                                : "Download"}
+                          {doc.storage_path ? (
+                            <>
+                              {doc.processing_status === "extracted" &&
+                                canUseLiveApi && (
+                                  <button
+                                    type="button"
+                                    disabled={purgingId === doc.id}
+                                    onClick={() =>
+                                      handlePurgeStoredFile(doc.id, doc.filename)
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-soft)] hover:text-[var(--brick)] hover:border-[var(--brick)]/40 disabled:opacity-50"
+                                    title="Discard raw binary from Storage while keeping extracted segments & citations"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>
+                                      {purgingId === doc.id
+                                        ? "Discarding..."
+                                        : "Discard File"}
+                                    </span>
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                disabled={downloadingId === doc.id || !canUseLiveApi}
+                                onClick={() => handleSecureDownload(doc.id)}
+                                className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--paper-subtle)] disabled:opacity-50"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>
+                                  {downloadingId === doc.id
+                                    ? "Signing..."
+                                    : "Download"}
+                                </span>
+                              </button>
+                            </>
+                          ) : (
+                            <span
+                              className="inline-flex items-center rounded-full border border-[var(--line)] bg-[var(--paper)] px-2 py-0.5 text-[10px] text-[var(--ink-soft)]"
+                              title="Raw binary discarded from Storage after extraction; open in Google Drive if needed."
+                            >
+                              Raw file purged
                             </span>
-                          </button>
+                          )}
                         </div>
                       </td>
                     </tr>

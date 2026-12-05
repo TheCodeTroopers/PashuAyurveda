@@ -35,6 +35,7 @@ import {
   type EntrySourceRelationship,
 } from "@/lib/types";
 import { sanitizeClinicalHtml, slugifyTitle } from "@/lib/sanitize";
+import { formatSegmentBlocksToSections } from "@/lib/review/segment-formatter";
 import {
   KNOWLEDGE_CATEGORY_LABELS,
   VALID_ENTRY_CATEGORIES,
@@ -89,15 +90,15 @@ export function ReviewProposalWorkbench({
     Record<number, boolean>
   >({});
 
-  // Merge controls
+  // Merge & immediate publication controls
   const [mergeSectionExpanded, setMergeSectionExpanded] =
     useState<boolean>(false);
   const [targetEntrySearch, setTargetEntrySearch] = useState<string>("");
   const [selectedTargetEntryId, setSelectedTargetEntryId] =
     useState<string>("");
   const [confirmMerge, setConfirmMerge] = useState<boolean>(false);
-  const [confirmPublishedTarget, setConfirmPublishedTarget] =
-    useState<boolean>(false);
+  const [publishImmediately, setPublishImmediately] =
+    useState<boolean>(true);
 
   // Reject confirmation modal & submission state
   const [confirmRejectOpen, setConfirmRejectOpen] = useState<boolean>(false);
@@ -130,7 +131,7 @@ export function ReviewProposalWorkbench({
       setVersionConflict(false);
       setConfirmRejectOpen(false);
       setConfirmMerge(false);
-      setConfirmPublishedTarget(false);
+      setPublishImmediately(true);
       setDetail(parsed);
 
       const seededForm = buildInitialReviewFormState(parsed);
@@ -264,7 +265,7 @@ export function ReviewProposalWorkbench({
       targetEntry:
         action === "approve_merge" ? selectedTargetEntry : undefined,
       confirmMerge,
-      confirmPublishedTarget,
+      confirmPublishedTarget: true,
     });
     if (!validation.ok) {
       setActionError(validation.error);
@@ -285,8 +286,9 @@ export function ReviewProposalWorkbench({
             targetEntryId:
               action === "approve_merge" ? selectedTargetEntryId : undefined,
             relationshipType: form.relationship_type,
-            confirmPublishedTarget:
-              action === "approve_merge" ? confirmPublishedTarget : false,
+            publishImmediately:
+              action === "approve_create" ? publishImmediately : true,
+            confirmPublishedTarget: true,
             expectedVersion: detail.proposal.review_version,
           }),
         }
@@ -311,10 +313,13 @@ export function ReviewProposalWorkbench({
         save_edits: "Saved doctor-reviewed draft (original AI extraction preserved).",
         request_revision: "Marked proposal as Needs Revision.",
         reject: "Proposal rejected with audit reason recorded.",
-        approve_create:
-          "Proposal approved and created new encyclopedia entry in In Review.",
+        approve_create: publishImmediately
+          ? "Proposal approved and published to the public knowledge base."
+          : "Proposal approved and saved as an In Review monograph.",
         approve_merge:
-          "Proposal approved and merged into target encyclopedia entry (In Review).",
+          selectedTargetEntry?.status === "published"
+            ? "Proposal approved and merged directly into the published entry (live entry updated)."
+            : "Proposal approved and merged into target encyclopedia entry.",
       };
       showToast(msgMap[action], "success");
       onDecisionSuccess();
@@ -436,15 +441,18 @@ export function ReviewProposalWorkbench({
               <div className="font-semibold flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-[var(--sage-deep)]" />
                 <span>
-                  Converted to Encyclopedia Entry (
-                  {resultingEntryObj?.status ?? "in_review"})
+                  {`Saved to Encyclopedia Entry (${
+                    lastConversionResult?.entry_status ??
+                    resultingEntryObj?.status ??
+                    "in_review"
+                  })`}
                 </span>
               </div>
               <p className="font-mono text-[11px]">
-                reviewed_entry_id: {resultingEntryId}
+                entry_id: {resultingEntryId}
                 {prop.published_entry_id
                   ? ` · published_entry_id: ${prop.published_entry_id}`
-                  : " · awaiting separate publication step"}
+                  : " · ready in In Review"}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -453,7 +461,7 @@ export function ReviewProposalWorkbench({
                 className="inline-flex items-center gap-1 rounded-full bg-[var(--sage-deep)] text-white px-3.5 py-1.5 font-medium hover:opacity-90"
               >
                 <PenLine className="w-3.5 h-3.5" />
-                <span>Inspect Entry Draft</span>
+                <span>Inspect Entry</span>
               </Link>
               {resultingEntryObj?.slug && (
                 <Link
@@ -962,31 +970,71 @@ export function ReviewProposalWorkbench({
 
           {/* Editable Clinical Sections */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--ink)]">
                 Curated Monograph Sections ({form.sections.length})
               </span>
               {!isTerminalOrApproved && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setForm((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            sections: [
-                              ...prev.sections,
-                              { title: "Additional Clinical Notes", html: "<p></p>" },
-                            ],
-                          }
-                        : prev
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-1 text-xs font-medium hover:bg-[var(--paper-subtle)]"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Section</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {detail.segment && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!detail.segment) return;
+                        const imported = formatSegmentBlocksToSections({
+                          segment: detail.segment,
+                          summary: form.summary,
+                        });
+                        if (imported.length === 0) {
+                          showToast(
+                            "No additional formatted source blocks found in this segment.",
+                            "info"
+                          );
+                          return;
+                        }
+                        setForm((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                sections: imported.map((s) => ({
+                                  title: s.title,
+                                  html: s.html,
+                                })),
+                              }
+                            : prev
+                        );
+                        showToast(
+                          `Loaded ${imported.length} formatted section(s) from the source document.`,
+                          "success"
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--sage)]/50 bg-[#EFF2E6] px-3 py-1 text-xs font-medium text-[#2E381D] hover:bg-[#E2E8D2]"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>Load Full Source Sections &amp; Tables</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              sections: [
+                                ...prev.sections,
+                                { title: "Additional Clinical Notes", html: "<p></p>" },
+                              ],
+                            }
+                          : prev
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-1 text-xs font-medium hover:bg-[var(--paper-subtle)]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Section</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1161,6 +1209,15 @@ export function ReviewProposalWorkbench({
                 <span>Reject</span>
               </button>
 
+              <label className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3.5 py-2 text-xs text-[var(--ink)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={publishImmediately}
+                  onChange={(e) => setPublishImmediately(e.target.checked)}
+                />
+                <span>Publish immediately</span>
+              </label>
+
               <button
                 type="button"
                 disabled={submittingAction !== null}
@@ -1170,8 +1227,10 @@ export function ReviewProposalWorkbench({
                 <CheckCircle2 className="w-4 h-4" />
                 <span>
                   {submittingAction === "approve_create"
-                    ? "Creating Entry..."
-                    : "Approve & Create Entry (In Review)"}
+                    ? "Saving Entry..."
+                    : publishImmediately
+                    ? "Approve & Publish Entry"
+                    : "Approve as In Review"}
                 </span>
               </button>
 
@@ -1253,7 +1312,6 @@ export function ReviewProposalWorkbench({
                     onChange={(e) => {
                       setSelectedTargetEntryId(e.target.value);
                       setConfirmMerge(false);
-                      setConfirmPublishedTarget(false);
                     }}
                     className="rounded-xl border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-2 text-xs focus:border-[var(--ink)] focus:outline-none"
                   >
@@ -1324,34 +1382,17 @@ export function ReviewProposalWorkbench({
                     </div>
 
                     {selectedTargetEntry.status === "published" && (
-                      <div className="rounded-xl border border-[#BE7A2B] bg-[#FBF2E4] p-3.5 space-y-2 text-xs text-[#6E4011]">
+                      <div className="rounded-xl border border-[#6E7A4C]/45 bg-[#EFF2E6] p-3.5 space-y-1.5 text-xs text-[#2E381D]">
                         <div className="font-semibold flex items-center gap-1.5">
-                          <AlertTriangle className="w-4 h-4 shrink-0 text-[#8C5416]" />
-                          <span>Target Entry Is Currently Published</span>
+                          <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--sage-deep)]" />
+                          <span>Direct Merge into Published Entry</span>
                         </div>
                         <p>
-                          Approving a merge into a live{" "}
-                          <strong>published</strong> monograph moves that entry
-                          into <strong>in_review</strong> so the newly appended
-                          section undergoes final publication verification
-                          before public display.
+                          <strong>{selectedTargetEntry.title}</strong> is
+                          currently <strong>published</strong> and will remain
+                          publicly live while appending these curated sections
+                          and updating its source citations.
                         </p>
-                        <label className="flex items-start gap-2 cursor-pointer font-medium">
-                          <input
-                            type="checkbox"
-                            checked={confirmPublishedTarget}
-                            onChange={(e) =>
-                              setConfirmPublishedTarget(e.target.checked)
-                            }
-                            className="mt-0.5"
-                          />
-                          <span>
-                            I understand and explicitly confirm reopening{" "}
-                            <strong>{selectedTargetEntry.title}</strong> to{" "}
-                            <code className="font-mono">in_review</code> for
-                            append-only merge verification.
-                          </span>
-                        </label>
                       </div>
                     )}
 

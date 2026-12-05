@@ -28,6 +28,7 @@ import { useToast } from "./ToastContext";
 interface StudioDashboardClientProps {
   entries: ClinicalEntry[];
   session: AuthSessionState;
+  embedded?: boolean;
 }
 
 const STATUS_FILTERS: Array<"all" | EntryStatus> = [
@@ -41,6 +42,7 @@ const STATUS_FILTERS: Array<"all" | EntryStatus> = [
 export function StudioDashboardClient({
   entries,
   session,
+  embedded = false,
 }: StudioDashboardClientProps) {
   const [statusFilter, setStatusFilter] = useState<"all" | EntryStatus>("all");
   const [isPending, startTransition] = useTransition();
@@ -79,29 +81,46 @@ export function StudioDashboardClient({
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--sage-deep)]">
-            Role-Governed Clinical Workflow
+      {!embedded ? (
+        <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--sage-deep)]">
+              Admin Knowledge Publishing
+            </div>
+            <h2 className="font-serif text-2xl sm:text-3xl font-semibold">
+              Published Repository &amp; Drafts
+            </h2>
+            <p className="text-sm text-[var(--ink-soft)]">
+              Create, edit, publish, or archive veterinary Ayurveda clinical monographs.
+            </p>
           </div>
-          <h2 className="font-serif text-2xl sm:text-3xl font-semibold">
-            Editorial Studio
-          </h2>
-          <p className="text-sm text-[var(--ink-soft)]">
-            Author clinical monographs, submit drafts for peer review, and publish verified dosage protocols.
-          </p>
-        </div>
 
-        {canCreateEntry(session.role) && (
-          <Link
-            href="/studio/new"
-            className="inline-flex items-center gap-2 rounded-full bg-[var(--ink)] text-[var(--paper-raised)] px-5 py-2.5 text-sm font-medium hover:bg-[var(--sage-deep)] transition-colors shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New Clinical Protocol</span>
-          </Link>
-        )}
-      </div>
+          {canCreateEntry(session.role) && (
+            <Link
+              href="/studio/new"
+              className="inline-flex items-center gap-2 rounded-full bg-[var(--ink)] text-[var(--paper-raised)] px-5 py-2.5 text-sm font-medium hover:bg-[var(--sage-deep)] transition-colors shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Clinical Protocol</span>
+            </Link>
+          )}
+        </div>
+      ) : (
+        canCreateEntry(session.role) && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs sm:text-sm text-[var(--ink-soft)]">
+              Manage draft, in-review, and published veterinary monographs stored in Supabase.
+            </p>
+            <Link
+              href="/studio/new"
+              className="inline-flex items-center gap-2 rounded-full bg-[var(--ink)] text-[var(--paper-raised)] px-4 py-2 text-xs sm:text-sm font-medium hover:bg-[var(--sage-deep)] transition-colors shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Clinical Protocol</span>
+            </Link>
+          </div>
+        )
+      )}
 
       {!session.configured && (
         <div className="rounded-xl border border-[#BE7A2B]/40 bg-[#FBF3E4] p-4 flex items-start gap-3 text-xs text-[#613A0F]">

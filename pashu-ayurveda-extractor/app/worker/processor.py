@@ -12,6 +12,7 @@ from app.extractors.base import (
     validate_file_signature,
 )
 from app.extractors.docx_extractor import DocxExtractor
+from app.extractors.image_extractor import extract_and_compress_images
 from app.extractors.pdf_extractor import PdfExtractor
 from app.schemas.job import ClaimedJob, JobProcessOutcome
 from app.segmentation.segment_builder import build_segments_from_document
@@ -103,6 +104,37 @@ def process_claimed_job(
                     stage="segmenting",
                 )
 
+            extracted_images_meta: list[dict[str, object]] = []
+            try:
+                extracted_imgs = extract_and_compress_images(local_path, job.mime_type)
+                upload_fn = getattr(repo, "upload_extracted_image", None)
+                if extracted_imgs and callable(upload_fn):
+                    for img in extracted_imgs:
+                        public_url = upload_fn(
+                            source_document_id=job.source_document_id,
+                            filename=img.filename,
+                            content_bytes=img.content_bytes,
+                            mime_type=img.mime_type,
+                        )
+                        extracted_images_meta.append(
+                            {
+                                "url": public_url,
+                                "filename": img.filename,
+                                "mime_type": img.mime_type,
+                                "width": img.width,
+                                "height": img.height,
+                                "page_number": img.page_number,
+                                "original_size": img.original_size,
+                                "compressed_size": img.compressed_size,
+                            }
+                        )
+            except Exception as img_exc:
+                logger.warning(
+                    "Non-fatal document image extraction warning for job %s: %s",
+                    job.job_id,
+                    str(img_exc)[:300],
+                )
+
             current_stage = "saving"
             repo.heartbeat(job.job_id, worker_id, "saving", 92, lease_secs)
             duration_ms = int((time.monotonic() - started_monotonic) * 1000)
@@ -115,6 +147,8 @@ def process_claimed_job(
                 "ocr_page_count": len(extracted.ocr_pages),
                 "pages_processed": extracted.page_count,
                 "segments_created": len(segments),
+                "extracted_images": extracted_images_meta,
+                "extracted_image_count": len(extracted_images_meta),
                 "downloaded_bytes": downloaded_size,
                 "warnings": extracted.warnings,
                 "document_metadata": extracted.metadata,
@@ -130,6 +164,23 @@ def process_claimed_job(
                 extraction_metadata=extraction_metadata,
             )
 
+            purged_raw_file = False
+            delete_fn = getattr(repo, "delete_source_object_and_mark_purged", None)
+            if job.storage_path and callable(delete_fn):
+                try:
+                    purged_raw_file = bool(
+                        delete_fn(
+                            source_document_id=job.source_document_id,
+                            storage_path=job.storage_path,
+                        )
+                    )
+                except Exception as purge_exc:
+                    logger.warning(
+                        "Non-fatal post-extraction storage cleanup warning for doc %s: %s",
+                        job.source_document_id,
+                        str(purge_exc)[:300],
+                    )
+
             logger.info(
                 "Completed extraction job",
                 extra={
@@ -137,6 +188,7 @@ def process_claimed_job(
                     "source_document_id": job.source_document_id,
                     "segments": inserted_count,
                     "ocr_used": extracted.ocr_used,
+                    "purged_raw_file": purged_raw_file,
                     "duration_ms": duration_ms,
                 },
             )

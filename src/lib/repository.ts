@@ -2,14 +2,16 @@ import { createServerSupabaseClient } from "./supabase/server";
 import { isSupabaseConfigured } from "./supabase/config";
 import { SEED_ENTRIES } from "./seed-data";
 import {
-  AuditLog,
-  ClinicalEntry,
-  EntryCategory,
-  EntryImage,
-  EntrySection,
-  EntryStatus,
-  SourceDocument,
-  UserProfile,
+  normalizeUserRole,
+  type AuditLog,
+  type ClinicalEntry,
+  type EntryCategory,
+  type EntryImage,
+  type EntrySection,
+  type EntryStatus,
+  type PublicEntrySourceCitation,
+  type SourceDocument,
+  type UserProfile,
 } from "./types";
 
 interface RawEntryRow {
@@ -207,7 +209,80 @@ export async function listAllProfiles(): Promise<UserProfile[]> {
     .select("*")
     .order("created_at", { ascending: true });
 
-  return (data as UserProfile[] | null) ?? [];
+  return ((data as Array<Record<string, unknown>> | null) ?? []).map((row) => ({
+    ...(row as unknown as UserProfile),
+    role: normalizeUserRole(row.role),
+  }));
+}
+
+export async function getEntrySourcesByEntryId(
+  entryId: string
+): Promise<PublicEntrySourceCitation[]> {
+  if (!entryId || !isSupabaseConfigured()) return [];
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return [];
+
+  const { data: sourceRows, error } = await supabase
+    .from("entry_sources")
+    .select(
+      "id, entry_id, source_document_id, staged_entry_id, relationship_type, page_ranges, page_range_label, verified_by, verified_at"
+    )
+    .eq("entry_id", entryId)
+    .order("verified_at", { ascending: true });
+
+  if (error || !sourceRows || sourceRows.length === 0) return [];
+
+  const docIds = Array.from(
+    new Set(
+      sourceRows
+        .map((r: { source_document_id?: string }) => r.source_document_id)
+        .filter((v): v is string => Boolean(v))
+    )
+  );
+
+  const docMap = new Map<
+    string,
+    { id: string; filename: string; mime_type: string }
+  >();
+  if (docIds.length > 0) {
+    const { data: docs } = await supabase
+      .from("source_documents")
+      .select("id, filename, mime_type")
+      .in("id", docIds);
+    for (const d of (docs ?? []) as Array<{
+      id: string;
+      filename: string;
+      mime_type: string;
+    }>) {
+      docMap.set(d.id, d);
+    }
+  }
+
+  return sourceRows.map((row: Record<string, unknown>) => {
+    const docId = String(row.source_document_id ?? "");
+    const doc = docMap.get(docId);
+    const rawRanges = Array.isArray(row.page_ranges) ? row.page_ranges : [];
+    return {
+      id: String(row.id ?? ""),
+      entry_id: String(row.entry_id ?? entryId),
+      source_document_id: docId,
+      staged_entry_id: row.staged_entry_id ? String(row.staged_entry_id) : null,
+      document_filename: doc?.filename ?? "Source Document",
+      document_mime_type: doc?.mime_type ?? "",
+      relationship_type:
+        (row.relationship_type as PublicEntrySourceCitation["relationship_type"]) ??
+        "primary_source",
+      page_ranges: rawRanges
+        .filter((r): r is { start: number; end: number } => Boolean(r && typeof r === "object"))
+        .map((r) => ({
+          start: Number(r.start ?? 0),
+          end: Number(r.end ?? r.start ?? 0),
+        })),
+      page_range_label: String(row.page_range_label ?? ""),
+      verified_by: row.verified_by ? String(row.verified_by) : null,
+      verified_at: String(row.verified_at ?? ""),
+    };
+  });
 }
 
 export async function listAuditLogs(limit = 50): Promise<AuditLog[]> {

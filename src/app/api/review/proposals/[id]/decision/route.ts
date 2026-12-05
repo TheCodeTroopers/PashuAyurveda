@@ -108,6 +108,18 @@ function parseDecisionBody(raw: unknown): {
             }),
           }
         : {}),
+      ...(Array.isArray(rawDraft.images)
+        ? {
+            images: rawDraft.images
+              .map((img) => {
+                const im = (img ?? {}) as Record<string, unknown>;
+                const url = String(im.url ?? "").trim();
+                const caption = im.caption ? String(im.caption) : undefined;
+                return url ? (caption ? { url, caption } : { url }) : null;
+              })
+              .filter((v): v is { url: string; caption?: string } => Boolean(v)),
+          }
+        : {}),
       ...(rawDraft.relationship_type !== undefined
         ? {
             relationship_type:
@@ -143,7 +155,9 @@ function parseDecisionBody(raw: unknown): {
           : undefined,
       targetEntryId,
       relationshipType,
-      confirmPublishedTarget: obj.confirmPublishedTarget === true,
+      publishImmediately: obj.publishImmediately === true,
+      confirmPublishedTarget:
+        obj.publishImmediately === true || obj.confirmPublishedTarget === true,
       expectedVersion,
     },
   };
@@ -203,6 +217,8 @@ export async function POST(
     }
 
     revalidatePath("/", "layout");
+    revalidatePath("/herbs");
+    revalidatePath("/admin");
     revalidatePath("/studio");
     revalidatePath("/review");
     revalidatePath("/admin/extractions");

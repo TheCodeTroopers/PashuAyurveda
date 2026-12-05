@@ -20,12 +20,11 @@ export default async function StudioPage() {
             <Lock className="w-5 h-5 text-[var(--brick)]" />
           </div>
           <h2 className="font-serif text-2xl font-semibold">
-            Editorial Access Required
+            Administrator Access Required
           </h2>
           <p className="text-sm text-[var(--ink-soft)] leading-relaxed">
             Your current role is <strong className="capitalize">{session.role}</strong>. Only{" "}
-            <strong>Editor</strong>, <strong>Reviewer</strong>, and{" "}
-            <strong>Admin</strong> roles can access the Editorial Studio.
+            <strong>Admin</strong> accounts can manage and edit clinical entries.
           </p>
           <Link
             href="/"

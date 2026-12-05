@@ -7,8 +7,6 @@ import {
   BookOpen,
   Sprout,
   Bookmark,
-  PenSquare,
-  ClipboardCheck,
   ShieldCheck,
   Search,
   UserCheck,
@@ -20,9 +18,7 @@ import {
   AuthSessionState,
   ClinicalEntry,
   ROLE_META,
-  canAccessStudio,
-  canManageUsers,
-  canReviewEntry,
+  isAdmin,
 } from "@/lib/types";
 import { AuthModal } from "./AuthModal";
 import { CommandSearchModal } from "./CommandSearchModal";
@@ -88,25 +84,14 @@ export function SiteShell({
       match: (p: string) => p.startsWith("/bookmarks"),
     },
     {
-      href: "/studio",
-      label: "Editorial Studio",
-      icon: PenSquare,
-      show: canAccessStudio(session.role),
-      match: (p: string) => p.startsWith("/studio"),
-    },
-    {
-      href: "/review",
-      label: "Clinical Review",
-      icon: ClipboardCheck,
-      show: canReviewEntry(session.role),
-      match: (p: string) => p.startsWith("/review"),
-    },
-    {
       href: "/admin",
-      label: "RBAC & Admin",
+      label: "Admin Workspace",
       icon: ShieldCheck,
-      show: canManageUsers(session.role),
-      match: (p: string) => p.startsWith("/admin"),
+      show: isAdmin(session.role),
+      match: (p: string) =>
+        p.startsWith("/admin") ||
+        p.startsWith("/studio") ||
+        p.startsWith("/review"),
     },
   ].filter((item) => item.show);
 
@@ -170,7 +155,7 @@ export function SiteShell({
                 type="button"
                 onClick={() => setAuthOpen(true)}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  session.user && (session.role !== "viewer" || !session.isDemoPreview)
+                  session.user && (session.role !== "user" || !session.isDemoPreview)
                     ? roleMeta.badgeClass
                     : "border-[var(--line-strong)] bg-[var(--paper-raised)] text-[var(--ink)] hover:bg-[var(--paper-subtle)]"
                 }`}

@@ -50,6 +50,7 @@ interface ExtractionResultsViewerClientProps {
   initialSelectedDocId: string | null;
   initialPayload: ProposalsApiResponse | null;
   initialLoadError: string | null;
+  embedded?: boolean;
 }
 
 const KNOWLEDGE_CATEGORY_ORDER: KnowledgeCategory[] = [
@@ -96,6 +97,7 @@ export function ExtractionResultsViewerClient({
   initialSelectedDocId,
   initialPayload,
   initialLoadError,
+  embedded = false,
 }: ExtractionResultsViewerClientProps) {
   const [selectedDocId, setSelectedDocId] = useState<string>(
     initialSelectedDocId ?? ""
@@ -176,36 +178,34 @@ export function ExtractionResultsViewerClient({
 
   return (
     <div className="space-y-7">
-      {/* Header */}
-      <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-6 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--sage-deep)]">
-              <Sparkles className="w-4 h-4" />
-              <span>Stage 5A Read-Only Results Viewer</span>
+      {!embedded && (
+        <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--sage-deep)]">
+                <Sparkles className="w-4 h-4" />
+                <span>AI Extraction Results</span>
+              </div>
+              <h2 className="font-serif text-2xl sm:text-3xl font-semibold">
+                AI Knowledge Extraction Results
+              </h2>
             </div>
-            <h2 className="font-serif text-2xl sm:text-3xl font-semibold">
-              AI Knowledge Extraction Results
-            </h2>
+
+            <Link
+              href="/admin"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-1.5 text-xs font-medium hover:bg-[var(--paper-subtle)]"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Admin Workspace</span>
+            </Link>
           </div>
 
-          <Link
-            href="/admin"
-            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-1.5 text-xs font-medium hover:bg-[var(--paper-subtle)]"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Admin Console</span>
-          </Link>
+          <p className="text-xs sm:text-sm text-[var(--ink-soft)] max-w-3xl">
+            Inspect persisted AI extraction jobs and staged knowledge proposals
+            grouped by category before reviewing and publishing.
+          </p>
         </div>
-
-        <p className="text-xs sm:text-sm text-[var(--ink-soft)] max-w-3xl">
-          Inspect persisted Stage 5A AI extraction jobs and staged knowledge
-          proposals grouped by their authoritative{" "}
-          <code className="font-mono">knowledge_category</code>. This view is
-          strictly read-only; editorial editing, approval, merging, and
-          publishing belong to Stage 5B.
-        </p>
-      </div>
+      )}
 
       {/* Extraction Jobs Table */}
       <section className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-6 space-y-4">

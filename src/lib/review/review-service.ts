@@ -3,6 +3,7 @@ import {
   sanitizeClinicalHtml,
   slugifyTitle,
 } from "../sanitize";
+import { hydrateRichProposalSections } from "./segment-formatter";
 import {
   canReviewEntry,
   type AuditLog,
@@ -10,6 +11,7 @@ import {
   type ClinicalEntry,
   type DocumentSegment,
   type EntryCategory,
+  type EntryImage,
   type EntrySection,
   type EntrySourceRelationship,
   type KnowledgeCategory,
@@ -126,7 +128,8 @@ export interface ReviewProposalDetailResponse {
     SourceDocument,
     "id" | "filename" | "mime_type" | "page_count" | "processing_status"
   > | null;
-  segment: Pick<
+  documentImages?: EntryImage[];
+  segment: (Pick<
     DocumentSegment,
     | "id"
     | "source_document_id"
@@ -136,7 +139,9 @@ export interface ReviewProposalDetailResponse {
     | "start_page"
     | "end_page"
     | "detected_concept"
-  > | null;
+  > & {
+    structured_extraction?: Record<string, unknown> | null;
+  }) | null;
   pageInfo: {
     hasFixedPages: boolean;
     startPage: number | null;
@@ -182,6 +187,7 @@ export interface ReviewedDraftInput {
     html: string;
     sources?: SectionSourceRef[];
   }>;
+  images?: EntryImage[];
   relationship_type?: EntrySourceRelationship;
   clinical_notes?: string;
 }
@@ -192,6 +198,7 @@ export interface ReviewDecisionRequest {
   reviewerNotes?: string;
   targetEntryId?: string | null;
   relationshipType?: EntrySourceRelationship;
+  publishImmediately?: boolean;
   confirmPublishedTarget?: boolean;
   expectedVersion?: number;
 }
@@ -261,6 +268,8 @@ export interface ReviewStorePort {
     id: string
   ): Promise<ReviewProposalDetailResponse["segment"] | null>;
 
+  findDocumentImages?(sourceDocumentId: string): Promise<EntryImage[]>;
+
   findEntryPreviewById(id: string): Promise<EntryPreviewSummary | null>;
 
   findRejectedByFingerprint(params: {
@@ -292,8 +301,8 @@ export interface ReviewStorePort {
 }
 
 /**
- * Single source of truth for reviewer API authorization checks.
- * Allows only authenticated 'reviewer' or 'admin' accounts (401/403 otherwise).
+ * Single source of truth for admin review API authorization checks.
+ * Allows only authenticated 'admin' accounts (401/403 otherwise).
  */
 export function checkReviewerSessionError(
   session: AuthSessionState
@@ -317,7 +326,7 @@ export function checkReviewerSessionError(
     return {
       status: 403,
       code: "FORBIDDEN",
-      error: "Clinical reviewer or administrator role required.",
+      error: "Administrator role required.",
     };
   }
   return null;
@@ -560,8 +569,14 @@ export function sanitizeReviewedDraftPayload(params: {
   const rawSections =
     draft?.sections ??
     existingReviewed?.sections ??
-    baseExtracted.sections ??
-    [];
+    hydrateRichProposalSections({
+      proposalTitle: title,
+      originalTerm,
+      summary,
+      extractedPayload: baseExtracted,
+      segment: params.segment,
+      sourceRef: verifiedSourceRef,
+    }).sections;
 
   const sanitizedSections: EntrySection[] = [];
   for (const sec of rawSections) {
@@ -600,6 +615,21 @@ export function sanitizeReviewedDraftPayload(params: {
     };
   }
 
+  const sanitizedImages: EntryImage[] = [];
+  const seenImageUrls = new Set<string>();
+  const rawImages =
+    draft?.images ?? existingReviewed?.images ?? baseExtracted.images ?? [];
+  if (Array.isArray(rawImages)) {
+    for (const img of rawImages) {
+      const url = String(img?.url ?? "").trim();
+      if (!url || seenImageUrls.has(url)) continue;
+      if (!/^https?:\/\//i.test(url) && !url.startsWith("/")) continue;
+      seenImageUrls.add(url);
+      const caption = String(img?.caption ?? "").trim();
+      sanitizedImages.push(caption ? { url, caption } : { url });
+    }
+  }
+
   return {
     ok: true,
     payload: {
@@ -612,6 +642,7 @@ export function sanitizeReviewedDraftPayload(params: {
       dosha_tags: doshaTags,
       species_tags: speciesTags.length > 0 ? speciesTags : ["Cattle", "Buffalo"],
       sections: sanitizedSections,
+      images: sanitizedImages,
       knowledge_category: knowledgeCat,
       original_term: originalTerm,
       relationship_type: relationshipType,
@@ -713,6 +744,7 @@ export async function getReviewProposalDetail(
   const [
     docs,
     segment,
+    documentImages,
     matchedEntryPreview,
     reviewedEntryPreview,
     previousRejectedMatches,
@@ -722,6 +754,9 @@ export async function getReviewProposalDetail(
     proposal.source_segment_id
       ? store.findSegmentById(proposal.source_segment_id)
       : Promise.resolve(null),
+    store.findDocumentImages
+      ? store.findDocumentImages(proposal.source_document_id)
+      : Promise.resolve([]),
     proposal.matched_entry_id
       ? store.findEntryPreviewById(proposal.matched_entry_id)
       : Promise.resolve(null),
@@ -762,6 +797,7 @@ export async function getReviewProposalDetail(
         null,
       supportingQuote: extractSupportingQuote(proposal),
       sourceDocument: docs[0] ?? null,
+      documentImages,
       segment,
       pageInfo: buildPageInfoFromProposal(proposal, segment),
       duplicateSuggestions: proposal.extracted_payload?.match_suggestions ?? [],
@@ -1005,18 +1041,6 @@ export async function executeReviewDecision(
           error: "Cannot merge a proposal into an archived entry.",
         };
       }
-      if (
-        targetEntry.status === "published" &&
-        request.confirmPublishedTarget !== true
-      ) {
-        return {
-          ok: false,
-          status: 409,
-          code: "PUBLISHED_TARGET_CONFIRMATION_REQUIRED",
-          error:
-            "Target entry is currently published. Confirm reopening to 'in_review' before merging.",
-        };
-      }
       resolvedTargetEntryId = targetEntry.id;
     }
 
@@ -1054,7 +1078,9 @@ export async function executeReviewDecision(
       reviewedPayload: built.payload,
       reviewerNotes: notes,
       relationshipType: relType,
-      confirmPublishedTarget: Boolean(request.confirmPublishedTarget),
+      confirmPublishedTarget: Boolean(
+        request.publishImmediately ?? request.confirmPublishedTarget
+      ),
       expectedVersion: request.expectedVersion ?? null,
     });
 

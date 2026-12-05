@@ -77,7 +77,7 @@ export function AuthModal({ open, onClose, session }: AuthModalProps) {
     });
   };
 
-  const roles: UserRole[] = ["viewer", "editor", "reviewer", "admin"];
+  const roles: UserRole[] = ["user", "admin"];
 
   return (
     <div
@@ -298,7 +298,7 @@ export function AuthModal({ open, onClose, session }: AuthModalProps) {
 
                 {mode === "signup" && (
                   <p className="text-[11px] text-[var(--ink-soft)] leading-relaxed">
-                    New accounts start with the <strong>Viewer</strong> role (the very first registered user in a fresh database is automatically promoted to <strong>Admin</strong>).
+                    New accounts start with the <strong>User</strong> role (the very first registered user in a fresh database is automatically promoted to <strong>Admin</strong>).
                   </p>
                 )}
 

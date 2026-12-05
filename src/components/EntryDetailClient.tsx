@@ -12,10 +12,13 @@ import {
   RotateCcw,
   Archive,
   X,
+  FileText,
+  Quote,
 } from "lucide-react";
 import {
   AuthSessionState,
   ClinicalEntry,
+  PublicEntrySourceCitation,
   STATUS_META,
   canEditEntry,
   canReviewEntry,
@@ -28,12 +31,14 @@ interface EntryDetailClientProps {
   entry: ClinicalEntry;
   session: AuthSessionState;
   initiallyBookmarked: boolean;
+  entrySources?: PublicEntrySourceCitation[];
 }
 
 export function EntryDetailClient({
   entry,
   session,
   initiallyBookmarked,
+  entrySources = [],
 }: EntryDetailClientProps) {
   const [activeIdx, setActiveIdx] = useState(0);
   const [bookmarked, setBookmarked] = useState(initiallyBookmarked);
@@ -361,6 +366,32 @@ export function EntryDetailClient({
                     __html: sanitizeClinicalHtml(sec.html),
                   }}
                 />
+                {Array.isArray(sec.sources) && sec.sources.length > 0 && (
+                  <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper)]/80 px-3.5 py-2.5 space-y-1.5 text-xs">
+                    <div className="font-semibold uppercase tracking-wider text-[10px] text-[var(--ink-soft)] flex items-center gap-1.5">
+                      <FileText className="w-3 h-3 text-[var(--sage-deep)]" />
+                      <span>Section Source Provenance</span>
+                    </div>
+                    {sec.sources.map((src, sIdx) => (
+                      <div key={sIdx} className="space-y-1 text-[var(--ink-soft)]">
+                        <div className="font-medium text-[var(--ink)]">
+                          {src.document_title || "Verified Source Document"}
+                          {src.page_range
+                            ? ` · ${src.page_range}`
+                            : src.page_numbers && src.page_numbers.length > 0
+                            ? ` · p. ${src.page_numbers.join(", ")}`
+                            : ""}
+                        </div>
+                        {src.excerpt && (
+                          <p className="italic flex items-start gap-1.5 text-[11px] text-[var(--ink-soft)]">
+                            <Quote className="w-3 h-3 shrink-0 mt-0.5 text-[var(--ochre)]" />
+                            <span>&ldquo;{src.excerpt}&rdquo;</span>
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </section>
             ))}
           </div>
@@ -390,6 +421,42 @@ export function EntryDetailClient({
                       </p>
                     )}
                   </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {entrySources.length > 0 && (
+            <section className="section-block pt-7 mt-7 border-t border-[var(--line)] space-y-3">
+              <h2 className="font-serif text-xl font-semibold text-[var(--ink)] flex items-center gap-2">
+                <FileText className="w-4 h-4 text-[var(--sage-deep)]" />
+                <span>Verified Source Documents &amp; Citations</span>
+              </h2>
+              <div className="space-y-2.5">
+                {entrySources.map((src) => (
+                  <div
+                    key={src.id}
+                    className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 text-xs space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--ink)]">
+                        {src.document_filename}
+                      </span>
+                      <span className="rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] px-2 py-0.5 text-[10px] font-medium capitalize text-[var(--ink-soft)]">
+                        {src.relationship_type.replace(/_/g, " ")}
+                      </span>
+                    </div>
+                    {src.page_range_label && (
+                      <div className="text-[11px] text-[var(--ochre)] font-medium">
+                        {src.page_range_label}
+                      </div>
+                    )}
+                    {src.verified_at && (
+                      <p className="text-[11px] text-[var(--ink-soft)]">
+                        Verified on {new Date(src.verified_at).toLocaleDateString()}
+                      </p>
+                    )}
+                  </div>
                 ))}
               </div>
             </section>

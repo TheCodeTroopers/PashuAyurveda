@@ -1,4 +1,13 @@
-export type UserRole = "viewer" | "editor" | "reviewer" | "admin";
+export type UserRole = "user" | "admin";
+
+/**
+ * Normalizes legacy DB roles ('viewer'/'editor'/'reviewer'/'admin') cleanly to the
+ * two-role model ('user' | 'admin') while keeping compatibility before 008 runs.
+ */
+export function normalizeUserRole(raw: unknown): UserRole {
+  if (raw === "admin" || raw === "reviewer") return "admin";
+  return "user";
+}
 
 export type EntryCategory = "Fundamentals" | "Disease" | "Preventive Care";
 
@@ -88,51 +97,27 @@ export const ROLE_META: Record<
     capabilities: string[];
   }
 > = {
-  viewer: {
-    label: "Viewer / Practitioner",
-    shortLabel: "Viewer",
-    description: "Read published protocols, search Materia Medica, print dosage sheets, and manage personal bookmarks.",
+  user: {
+    label: "Public User",
+    shortLabel: "User",
+    description: "Browse all published entries, search herbs & protocols, print sheets, and optionally save personal bookmarks.",
     badgeClass: "border-stone-400/70 bg-stone-100/80 text-stone-700",
     capabilities: [
-      "Read all published clinical protocols",
-      "Cross-reference herbs & formulations",
-      "Bookmark protocols & print dosage sheets",
-    ],
-  },
-  editor: {
-    label: "Editor / Clinician",
-    shortLabel: "Editor",
-    description: "Draft new clinical monographs, update drafts or pending submissions, and upload clinical photos.",
-    badgeClass: "border-[#6E7A4C]/50 bg-[#EFF2E6] text-[#44502A]",
-    capabilities: [
-      "Create new protocol drafts",
-      "Edit drafts & in-review submissions",
-      "Submit protocols for clinical review",
-      "Upload clinical photography",
-    ],
-  },
-  reviewer: {
-    label: "Clinical Reviewer",
-    shortLabel: "Reviewer",
-    description: "Inspect clinical submissions, verify dosages & safety notes, approve for publication, or request revisions.",
-    badgeClass: "border-[#BE7A2B]/50 bg-[#FBF2E4] text-[#8C5416]",
-    capabilities: [
-      "Inspect all drafts & review queue entries",
-      "Approve & publish protocols to the public ledger",
-      "Request revisions with clinical review notes",
-      "Archive outdated protocols",
+      "Browse & search all published veterinary protocols",
+      "View clinical details, compressed images, and source references",
+      "Save personal bookmarks when signed in",
     ],
   },
   admin: {
     label: "Administrator",
     shortLabel: "Admin",
-    description: "Full editorial & system authority: manage user RBAC roles, delete records, import/export backups, and inspect audit logs.",
+    description: "Full prototype workflow control: Google Drive import, extraction, AI proposals, review/edit/approve/publish, and user access.",
     badgeClass: "border-[#A2503C]/50 bg-[#FBEFE8] text-[#843826]",
     capabilities: [
-      "Full CRUD across all protocol statuses",
-      "Assign & revoke user RBAC roles",
-      "Seed database & import/export JSON backups",
-      "Inspect full system audit trail",
+      "Import Drive PDF/DOCX & run extraction + Gemini AI",
+      "Review, edit, approve, merge, and publish entries",
+      "Upload & manage compressed clinical images",
+      "Assign User vs Admin access & inspect audit history",
     ],
   },
 };
@@ -169,45 +154,39 @@ export const CATEGORY_LABELS: Record<EntryCategory, string> = {
   "Preventive Care": "Preventive & Productivity Care",
 };
 
+export function isAdmin(role: UserRole): boolean {
+  return role === "admin";
+}
+
 export function canAccessStudio(role: UserRole): boolean {
-  return role === "editor" || role === "reviewer" || role === "admin";
+  return isAdmin(role);
 }
 
 export function canCreateEntry(role: UserRole): boolean {
-  return role === "editor" || role === "admin";
+  return isAdmin(role);
 }
 
-export function canEditEntry(role: UserRole, entry: ClinicalEntry): boolean {
-  if (role === "admin" || role === "reviewer") return true;
-  if (role === "editor") {
-    return entry.status === "draft" || entry.status === "in_review";
-  }
-  return false;
+export function canEditEntry(role: UserRole, _entry?: ClinicalEntry): boolean {
+  void _entry;
+  return isAdmin(role);
 }
 
 export function canReviewEntry(role: UserRole): boolean {
-  return role === "reviewer" || role === "admin";
+  return isAdmin(role);
 }
 
 export function canDeleteEntry(
   role: UserRole,
-  entry: ClinicalEntry,
-  userId?: string | null
+  _entry?: ClinicalEntry,
+  _userId?: string | null
 ): boolean {
-  if (role === "admin") return true;
-  if (
-    role === "editor" &&
-    entry.status === "draft" &&
-    Boolean(userId) &&
-    entry.author_id === userId
-  ) {
-    return true;
-  }
-  return false;
+  void _entry;
+  void _userId;
+  return isAdmin(role);
 }
 
 export function canManageUsers(role: UserRole): boolean {
-  return role === "admin";
+  return isAdmin(role);
 }
 
 // ============================================================================
@@ -425,6 +404,7 @@ export interface ReviewedStagedPayload {
   dosha_tags: string[];
   species_tags: string[];
   sections: EntrySection[];
+  images?: EntryImage[];
   knowledge_category?: KnowledgeCategory | null;
   original_term?: string;
   relationship_type?: EntrySourceRelationship;
@@ -483,4 +463,9 @@ export interface EntrySource {
   relationship_type: EntrySourceRelationship;
   verified_by: string | null;
   verified_at: string;
+}
+
+export interface PublicEntrySourceCitation extends EntrySource {
+  document_filename: string;
+  document_mime_type: SourceMimeType | string;
 }

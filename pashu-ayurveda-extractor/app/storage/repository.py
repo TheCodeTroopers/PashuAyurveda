@@ -163,6 +163,40 @@ class SupabaseExtractorRepository:
         ).execute()
         return str(res.data or "failed")
 
+    def upload_extracted_image(
+        self,
+        *,
+        source_document_id: str,
+        filename: str,
+        content_bytes: bytes,
+        mime_type: str,
+    ) -> str:
+        object_path = f"extracted/{source_document_id}/{filename}"
+        self.client.storage.from_("entry-images").upload(
+            object_path,
+            content_bytes,
+            {"content-type": mime_type, "upsert": "true"},
+        )
+        return str(self.client.storage.from_("entry-images").get_public_url(object_path))
+
+    def delete_source_object_and_mark_purged(
+        self,
+        *,
+        source_document_id: str,
+        storage_path: str,
+    ) -> bool:
+        """Discard the raw binary from source-documents Storage once segments are saved.
+
+        Keeps the lightweight `source_documents` metadata row (`storage_path=''`) so
+        extracted segments, proposals, and public citations remain intact.
+        """
+        if storage_path:
+            self.client.storage.from_(self.bucket_name).remove([storage_path])
+        self.client.table("source_documents").update({"storage_path": ""}).eq(
+            "id", source_document_id
+        ).execute()
+        return True
+
     def health_check(self) -> bool:
         res = self.client.table("source_documents").select("id").limit(1).execute()
         return res is not None

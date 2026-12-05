@@ -86,10 +86,17 @@ export async function queueExtractionJob(params: {
     };
   }
 
-  if (
-    !doc.storage_path ||
-    !SUPPORTED_MIME_TYPES.has(doc.mime_type as SourceMimeType)
-  ) {
+  if (!doc.storage_path) {
+    return {
+      ok: false,
+      httpStatus: 409,
+      code: "SOURCE_FILE_PURGED",
+      error:
+        "The raw file binary was discarded from Storage after extraction. Re-import from Google Drive if you want to re-extract.",
+    };
+  }
+
+  if (!SUPPORTED_MIME_TYPES.has(doc.mime_type as SourceMimeType)) {
     return {
       ok: false,
       httpStatus: 400,

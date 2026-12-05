@@ -495,12 +495,10 @@ test("7, 8 & 9. Concurrent DB unique constraint (23505), storage upload failure,
 
 test("10 & 11. RBAC guards, rate limiting, provenance normalization, and existing seed integrity", () => {
   resetRateLimitsForTests();
-  assert.equal(canManageUsers("viewer"), false);
-  assert.equal(canManageUsers("editor"), false);
-  assert.equal(canManageUsers("reviewer"), false);
+  assert.equal(canManageUsers("user"), false);
   assert.equal(canManageUsers("admin"), true);
-  assert.equal(canAccessStudio("viewer"), false);
-  assert.equal(canEditEntry("editor", SEED_ENTRIES[0]), false);
+  assert.equal(canAccessStudio("user"), false);
+  assert.equal(canEditEntry("user", SEED_ENTRIES[0]), false);
 
   for (let i = 0; i < 3; i++) {
     assert.equal(

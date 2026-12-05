@@ -38,6 +38,15 @@ export async function GET(
   }
 
   const record = doc as { id: string; filename: string; storage_path: string };
+  if (!record.storage_path) {
+    return NextResponse.json(
+      {
+        error:
+          "Original file binary was discarded from Storage after extraction. Open the source file in Google Drive instead.",
+      },
+      { status: 410 }
+    );
+  }
   const { data: signed, error: signErr } = await auth.db.storage
     .from(SOURCE_DOCUMENTS_BUCKET)
     .createSignedUrl(record.storage_path, SIGNED_URL_TTL_SECONDS, {

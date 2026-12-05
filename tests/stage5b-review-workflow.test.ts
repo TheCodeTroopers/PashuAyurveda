@@ -401,9 +401,9 @@ function makeInMemoryReviewHarness() {
   const entrySources: EntrySource[] = [];
   const auditLogs: AuditLog[] = [];
   let activeActor: ReviewActor = {
-    userId: "reviewer-1",
-    email: "dr.sharma@pashu.org",
-    role: "reviewer",
+    userId: "admin-1",
+    email: "admin@pashu.org",
+    role: "admin",
   };
   let seq = 0;
 
@@ -579,7 +579,7 @@ function makeInMemoryReviewHarness() {
           dosha_tags: params.reviewedPayload.dosha_tags,
           species_tags: params.reviewedPayload.species_tags,
           sections: params.reviewedPayload.sections,
-          status: "in_review",
+          status: params.confirmPublishedTarget ? "published" : "in_review",
           updated_at: new Date().toISOString(),
         });
       } else {
@@ -589,7 +589,9 @@ function makeInMemoryReviewHarness() {
           ...existing.sections,
           ...params.reviewedPayload.sections,
         ];
-        existing.status = "in_review";
+        if (existing.status !== "published") {
+          existing.status = "in_review";
+        }
       }
 
       const existingSource = entrySources.find(
@@ -628,11 +630,14 @@ function makeInMemoryReviewHarness() {
         });
       }
 
+      const finalEntryStatus = entries.get(targetEntryId)!.status;
+      const publishedRef = finalEntryStatus === "published" ? targetEntryId : null;
+
       prop.review_status = "approved";
       prop.proposed_action = params.mode;
       prop.matched_entry_id = params.mode === "merge" ? targetEntryId : null;
       prop.reviewed_entry_id = targetEntryId;
-      prop.published_entry_id = null;
+      prop.published_entry_id = publishedRef;
       prop.reviewed_payload = params.reviewedPayload;
       prop.reviewed_by = activeActor.userId;
       prop.reviewed_at = new Date().toISOString();
@@ -645,7 +650,11 @@ function makeInMemoryReviewHarness() {
         action: "staged_entry.approved",
         target_type: "staged_entry",
         target_id: prop.id,
-        details: { reviewed_entry_id: targetEntryId, mode: params.mode },
+        details: {
+          reviewed_entry_id: targetEntryId,
+          mode: params.mode,
+          entry_status: finalEntryStatus,
+        },
         created_at: new Date().toISOString(),
       });
 
@@ -658,8 +667,8 @@ function makeInMemoryReviewHarness() {
         review_version: prop.review_version,
         reviewed_by: activeActor.userId,
         reviewed_entry_id: targetEntryId,
-        published_entry_id: null,
-        entry_status: "in_review",
+        published_entry_id: publishedRef,
+        entry_status: finalEntryStatus,
       };
     },
   };
@@ -676,7 +685,7 @@ function makeInMemoryReviewHarness() {
   };
 }
 
-test("Stage 5B Authorization: viewer/editor denied, reviewer/admin allowed, reviewer blocked from admin routes", async () => {
+test("Stage 5B Authorization: user denied, admin allowed, unauthenticated denied", async () => {
   const baseSession: Omit<AuthSessionState, "role" | "user" | "isDemoPreview"> = {
     configured: true,
     profile: null,
@@ -686,7 +695,7 @@ test("Stage 5B Authorization: viewer/editor denied, reviewer/admin allowed, revi
     checkReviewerSessionError({
       ...baseSession,
       user: null,
-      role: "viewer",
+      role: "user",
       isDemoPreview: false,
     })?.status,
     401
@@ -695,28 +704,10 @@ test("Stage 5B Authorization: viewer/editor denied, reviewer/admin allowed, revi
     checkReviewerSessionError({
       ...baseSession,
       user: { id: "u-v", email: "v@x.org" },
-      role: "viewer",
+      role: "user",
       isDemoPreview: false,
     })?.status,
     403
-  );
-  assert.equal(
-    checkReviewerSessionError({
-      ...baseSession,
-      user: { id: "u-e", email: "e@x.org" },
-      role: "editor",
-      isDemoPreview: false,
-    })?.status,
-    403
-  );
-  assert.equal(
-    checkReviewerSessionError({
-      ...baseSession,
-      user: { id: "u-r", email: "r@x.org" },
-      role: "reviewer",
-      isDemoPreview: false,
-    }),
-    null
   );
   assert.equal(
     checkReviewerSessionError({
@@ -728,29 +719,28 @@ test("Stage 5B Authorization: viewer/editor denied, reviewer/admin allowed, revi
     null
   );
 
-  // Reviewer remains blocked from admin-only Drive / AI extraction capabilities
-  assert.equal(canReviewEntry("reviewer"), true);
-  assert.equal(canManageUsers("reviewer"), false);
-  assert.equal(canManageUsers("editor"), false);
+  assert.equal(canReviewEntry("user"), false);
+  assert.equal(canReviewEntry("admin"), true);
+  assert.equal(canManageUsers("user"), false);
   assert.equal(canManageUsers("admin"), true);
 
   const harness = makeInMemoryReviewHarness();
-  const listAsViewer = await listReviewProposals(harness.store, "viewer");
-  assert.equal(listAsViewer.ok, false);
-  if (!listAsViewer.ok) assert.equal(listAsViewer.status, 403);
+  const listAsUser = await listReviewProposals(harness.store, "user");
+  assert.equal(listAsUser.ok, false);
+  if (!listAsUser.ok) assert.equal(listAsUser.status, 403);
 
-  const editApproveAsEditor = await executeReviewDecision(
+  const editApproveAsUser = await executeReviewDecision(
     harness.store,
-    { userId: "ed-1", email: "ed@pashu.org", role: "editor" },
+    { userId: "user-1", email: "user@pashu.org", role: "user" },
     "prop-docx-wounds",
     { action: "reject", reviewerNotes: "Should be blocked" }
   );
-  assert.equal(editApproveAsEditor.ok, false);
-  if (!editApproveAsEditor.ok) assert.equal(editApproveAsEditor.status, 403);
+  assert.equal(editApproveAsUser.ok, false);
+  if (!editApproveAsUser.ok) assert.equal(editApproveAsUser.status, 403);
 
-  const listAsReviewer = await listReviewProposals(harness.store, "reviewer");
-  assert.equal(listAsReviewer.ok, true);
-  if (listAsReviewer.ok) assert.equal(listAsReviewer.data.total, 3);
+  const listAsAdmin = await listReviewProposals(harness.store, "admin");
+  assert.equal(listAsAdmin.ok, true);
+  if (listAsAdmin.ok) assert.equal(listAsAdmin.data.total, 3);
 });
 
 test("Stage 5B Proposal Integrity: preserves original extracted_payload, sanitizes edits, enforces notes and transitions", async () => {
@@ -769,7 +759,7 @@ test("Stage 5B Proposal Integrity: preserves original extracted_payload, sanitiz
   // Rejection requires non-empty reason
   const blankReject = await executeReviewDecision(
     harness.store,
-    { userId: "rev-1", email: "doc@pashu.org", role: "reviewer" },
+    { userId: "admin-1", email: "doc@pashu.org", role: "admin" },
     "prop-docx-wounds",
     { action: "reject", reviewerNotes: "   " }
   );
@@ -779,7 +769,7 @@ test("Stage 5B Proposal Integrity: preserves original extracted_payload, sanitiz
   // Revision request requires non-empty note
   const blankRevision = await executeReviewDecision(
     harness.store,
-    { userId: "rev-1", email: "doc@pashu.org", role: "reviewer" },
+    { userId: "admin-1", email: "doc@pashu.org", role: "admin" },
     "prop-docx-wounds",
     { action: "request_revision", reviewerNotes: "" }
   );
@@ -789,7 +779,7 @@ test("Stage 5B Proposal Integrity: preserves original extracted_payload, sanitiz
   // Save doctor edits with XSS script attempt -> sanitized & separated into reviewed_payload
   const saveRes = await executeReviewDecision(
     harness.store,
-    { userId: "rev-1", email: "doc@pashu.org", role: "reviewer" },
+    { userId: "admin-1", email: "doc@pashu.org", role: "admin" },
     "prop-docx-wounds",
     {
       action: "save_edits",
@@ -821,7 +811,7 @@ test("Stage 5B Proposal Integrity: preserves original extracted_payload, sanitiz
   // Request revision & validate detail returns previous rejected fingerprint matches
   const revRes = await executeReviewDecision(
     harness.store,
-    { userId: "rev-1", email: "doc@pashu.org", role: "reviewer" },
+    { userId: "admin-1", email: "doc@pashu.org", role: "admin" },
     "prop-docx-wounds",
     { action: "request_revision", reviewerNotes: "Clarify topical wash frequency." }
   );
@@ -830,7 +820,7 @@ test("Stage 5B Proposal Integrity: preserves original extracted_payload, sanitiz
 
   const detailRes = await getReviewProposalDetail(
     harness.store,
-    "reviewer",
+    "admin",
     "prop-docx-wounds"
   );
   assert.equal(detailRes.ok, true);
@@ -850,7 +840,7 @@ test("Stage 5B Approval Create Mode & Double-Approval Idempotency + DOCX Null Pa
 
   const approve1 = await executeReviewDecision(
     harness.store,
-    { userId: "reviewer-1", email: "dr.sharma@pashu.org", role: "reviewer" },
+    { userId: "admin-1", email: "dr.sharma@pashu.org", role: "admin" },
     "prop-docx-wounds",
     {
       action: "approve_create",
@@ -865,7 +855,7 @@ test("Stage 5B Approval Create Mode & Double-Approval Idempotency + DOCX Null Pa
   assert.equal(approve1.data.entry_status, "in_review");
   assert.equal(approve1.data.published_entry_id, null);
   assert.ok(approve1.data.reviewed_entry_id);
-  assert.equal(approve1.data.reviewed_by, "reviewer-1");
+  assert.equal(approve1.data.reviewed_by, "admin-1");
 
   const createdEntry = harness.entries.get(approve1.data.reviewed_entry_id!)!;
   assert.equal(createdEntry.status, "in_review");
@@ -880,7 +870,7 @@ test("Stage 5B Approval Create Mode & Double-Approval Idempotency + DOCX Null Pa
   const sourceCountBefore = harness.entrySources.length;
   const approve2 = await executeReviewDecision(
     harness.store,
-    { userId: "reviewer-1", email: "dr.sharma@pashu.org", role: "reviewer" },
+    { userId: "admin-1", email: "dr.sharma@pashu.org", role: "admin" },
     "prop-docx-wounds",
     { action: "approve_create" }
   );
@@ -888,6 +878,22 @@ test("Stage 5B Approval Create Mode & Double-Approval Idempotency + DOCX Null Pa
   if (approve2.ok) assert.equal(approve2.data.idempotent_replay, true);
   assert.equal(harness.entries.size, entryCountBefore);
   assert.equal(harness.entrySources.length, sourceCountBefore);
+
+  // Direct publishImmediately option publishes created entry cleanly
+  const publishNow = await executeReviewDecision(
+    harness.store,
+    { userId: "admin-1", email: "dr.sharma@pashu.org", role: "admin" },
+    "prop-docx-skin",
+    { action: "approve_create", publishImmediately: true }
+  );
+  assert.equal(publishNow.ok, true);
+  if (publishNow.ok) {
+    assert.equal(publishNow.data.entry_status, "published");
+    assert.equal(
+      harness.entries.get(publishNow.data.reviewed_entry_id!)?.status,
+      "published"
+    );
+  }
 });
 
 test("Stage 5B Approval Merge Mode: preserves existing sections, enforces explicit selection, merges entry_sources, preserves PDF pages", async () => {
@@ -913,18 +919,6 @@ test("Stage 5B Approval Merge Mode: preserves existing sections, enforces explic
   assert.equal(archivedTarget.ok, false);
   if (!archivedTarget.ok) assert.equal(archivedTarget.code, "TARGET_ENTRY_ARCHIVED");
 
-  // Merging into a published entry requires explicit confirmation (never silent overwrite)
-  const unconfirmedPub = await executeReviewDecision(
-    harness.store,
-    { userId: "admin-1", email: "admin@pashu.org", role: "admin" },
-    "prop-pdf-atisara",
-    { action: "approve_merge", targetEntryId: "entry-pub-atisara" }
-  );
-  assert.equal(unconfirmedPub.ok, false);
-  if (!unconfirmedPub.ok) {
-    assert.equal(unconfirmedPub.code, "PUBLISHED_TARGET_CONFIRMATION_REQUIRED");
-  }
-
   // Merge two DOCX proposals sequentially into the SAME draft entry ('entry-draft-wound')
   // verifying append-only section preservation + safe entry_sources upsert (no uq violation)
   const existingDraft = harness.entries.get("entry-draft-wound")!;
@@ -932,7 +926,7 @@ test("Stage 5B Approval Merge Mode: preserves existing sections, enforces explic
 
   const m1 = await executeReviewDecision(
     harness.store,
-    { userId: "reviewer-1", email: "doc@pashu.org", role: "reviewer" },
+    { userId: "admin-1", email: "doc@pashu.org", role: "admin" },
     "prop-docx-wounds",
     {
       action: "approve_merge",
@@ -944,7 +938,7 @@ test("Stage 5B Approval Merge Mode: preserves existing sections, enforces explic
 
   const m2 = await executeReviewDecision(
     harness.store,
-    { userId: "reviewer-1", email: "doc@pashu.org", role: "reviewer" },
+    { userId: "admin-1", email: "doc@pashu.org", role: "admin" },
     "prop-docx-skin",
     {
       action: "approve_merge",
@@ -963,7 +957,7 @@ test("Stage 5B Approval Merge Mode: preserves existing sections, enforces explic
     1
   );
 
-  // PDF merge with explicit confirmation preserves real page numbers 14-15
+  // PDF merge into an existing published entry keeps it published & preserves real page numbers 14-15
   harness.setActor({ userId: "admin-1", email: "admin@pashu.org", role: "admin" });
   const pdfMerge = await executeReviewDecision(
     harness.store,
@@ -976,6 +970,10 @@ test("Stage 5B Approval Merge Mode: preserves existing sections, enforces explic
     }
   );
   assert.equal(pdfMerge.ok, true);
+  assert.equal(
+    harness.entries.get("entry-pub-atisara")?.status,
+    "published"
+  );
   const pdfSource = harness.entrySources.find(
     (s) => s.entry_id === "entry-pub-atisara"
   );

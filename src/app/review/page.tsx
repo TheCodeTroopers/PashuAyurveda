@@ -29,14 +29,13 @@ export default async function ReviewPage() {
             <Lock className="w-5 h-5 text-[var(--brick)]" />
           </div>
           <h2 className="font-serif text-2xl font-semibold">
-            Clinical Reviewer Authorization Required
+            Administrator Authorization Required
           </h2>
           <p className="text-sm text-[var(--ink-soft)] leading-relaxed">
             Your signed-in role is{" "}
             <strong className="capitalize">{session.role}</strong>. Reviewing,
             editing, approving, or rejecting AI-extracted knowledge proposals is
-            restricted to <strong>Clinical Reviewer</strong> and{" "}
-            <strong>Administrator</strong> accounts.
+            restricted to <strong>Administrator</strong> accounts.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
             <Link
@@ -45,14 +44,6 @@ export default async function ReviewPage() {
             >
               Return to Clinical Ledger
             </Link>
-            {session.role === "editor" && (
-              <Link
-                href="/studio"
-                className="inline-block rounded-full border border-[var(--line-strong)] bg-[var(--paper)] text-[var(--ink)] px-5 py-2 text-sm font-medium"
-              >
-                Go to Editorial Studio
-              </Link>
-            )}
           </div>
         </div>
       </SiteShell>

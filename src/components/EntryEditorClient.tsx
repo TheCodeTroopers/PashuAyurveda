@@ -32,6 +32,7 @@ import {
   slugifyTitle,
 } from "@/lib/sanitize";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
+import { compressImageFile } from "@/lib/image-compress";
 import { deleteEntryAction, saveEntryAction } from "@/app/actions";
 import { useToast } from "./ToastContext";
 
@@ -134,14 +135,18 @@ export function EntryEditorClient({
       const added: EntryImage[] = [];
 
       for (const file of Array.from(files)) {
+        const compressed = await compressImageFile(file);
         if (supabase && session.configured) {
-          const ext = file.name.split(".").pop() || "jpg";
+          const ext = compressed.filename.split(".").pop() || "jpg";
           const path = `${slug || "entry"}/${Date.now()}-${Math.random()
             .toString(36)
             .slice(2, 7)}.${ext}`;
           const { error } = await supabase.storage
             .from("entry-images")
-            .upload(path, file, { upsert: false });
+            .upload(path, compressed.blob, {
+              contentType: compressed.mimeType,
+              upsert: false,
+            });
 
           if (error) {
             showToast(`Upload failed: ${error.message}`, "error");
@@ -156,7 +161,7 @@ export function EntryEditorClient({
           const dataUrl = await new Promise<string>((resolve) => {
             const reader = new FileReader();
             reader.onload = () => resolve(String(reader.result));
-            reader.readAsDataURL(file);
+            reader.readAsDataURL(compressed.blob);
           });
           added.push({ url: dataUrl, caption: file.name });
         }
@@ -538,7 +543,7 @@ export function EntryEditorClient({
               Clinical Photographs
             </h3>
             <p className="text-xs text-[var(--ink-soft)]">
-              Uploaded to Supabase Storage (<code className="font-mono">entry-images</code> bucket) when connected.
+              Automatically resized and compressed before upload to Supabase Storage (<code className="font-mono">entry-images</code> bucket).
             </p>
           </div>
           <label className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-1.5 text-xs font-medium cursor-pointer hover:bg-[var(--paper-subtle)]">
@@ -567,6 +572,20 @@ export function EntryEditorClient({
                   src={img.url}
                   alt={img.caption || `Photo ${i + 1}`}
                   className="w-full h-24 object-cover rounded-lg"
+                />
+                <input
+                  type="text"
+                  value={img.caption ?? ""}
+                  onChange={(e) => {
+                    const caption = e.target.value;
+                    setImages((prev) =>
+                      prev.map((item, idx) =>
+                        idx === i ? { ...item, caption } : item
+                      )
+                    );
+                  }}
+                  placeholder="Caption..."
+                  className="mt-1.5 w-full rounded border border-[var(--line)] bg-[var(--paper-raised)] px-2 py-1 text-[11px] text-[var(--ink)] focus:border-[var(--sage)] focus:outline-none"
                 />
                 <button
                   type="button"

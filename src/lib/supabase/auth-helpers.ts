@@ -1,24 +1,24 @@
 import { cookies } from "next/headers";
 import { createServerSupabaseClient } from "./server";
 import { isSupabaseConfigured } from "./config";
-import { AuthSessionState, UserProfile, UserRole } from "../types";
+import {
+  normalizeUserRole,
+  type AuthSessionState,
+  type UserProfile,
+  type UserRole,
+} from "../types";
 
 export const DEMO_ROLE_COOKIE = "pashu_demo_role";
-
-const VALID_ROLES: UserRole[] = ["viewer", "editor", "reviewer", "admin"];
 
 export async function getServerSessionState(): Promise<AuthSessionState> {
   if (!isSupabaseConfigured()) {
     const cookieStore = await cookies();
-    const rawDemo = cookieStore.get(DEMO_ROLE_COOKIE)?.value as UserRole | undefined;
-    const role: UserRole =
-      rawDemo && VALID_ROLES.includes(rawDemo) ? rawDemo : "viewer";
+    const rawDemo = cookieStore.get(DEMO_ROLE_COOKIE)?.value;
+    const role: UserRole = normalizeUserRole(rawDemo);
 
     const demoNames: Record<UserRole, { name: string; title: string }> = {
-      viewer: { name: "Guest Practitioner", title: "Field Veterinarian (Preview)" },
-      editor: { name: "Dr. Meera Kulkarni", title: "Ayurvedic Clinician (Preview)" },
-      reviewer: { name: "Dr. Anand Sharma", title: "Senior Reviewer (Preview)" },
-      admin: { name: "Dr. Ravi Bhat", title: "Chief Editor & Admin (Preview)" },
+      user: { name: "Public Practitioner", title: "Public Reader (Preview)" },
+      admin: { name: "Dr. Ravi Bhat", title: "Repository Admin (Preview)" },
     };
 
     return {
@@ -47,7 +47,7 @@ export async function getServerSessionState(): Promise<AuthSessionState> {
       configured: false,
       user: null,
       profile: null,
-      role: "viewer",
+      role: "user",
       isDemoPreview: false,
     };
   }
@@ -61,7 +61,7 @@ export async function getServerSessionState(): Promise<AuthSessionState> {
       configured: true,
       user: null,
       profile: null,
-      role: "viewer",
+      role: "user",
       isDemoPreview: false,
     };
   }
@@ -76,11 +76,11 @@ export async function getServerSessionState(): Promise<AuthSessionState> {
     console.warn("Failed to fetch user profile for RBAC:", profileError.message);
   }
 
-  const profile = (profileData as UserProfile | null) ?? null;
-  const role: UserRole =
-    profile?.role && VALID_ROLES.includes(profile.role)
-      ? profile.role
-      : "viewer";
+  const rawProfile = (profileData as UserProfile | null) ?? null;
+  const role: UserRole = normalizeUserRole(rawProfile?.role);
+  const profile: UserProfile | null = rawProfile
+    ? { ...rawProfile, role }
+    : null;
 
   return {
     configured: true,

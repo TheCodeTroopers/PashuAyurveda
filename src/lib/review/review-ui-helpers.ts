@@ -2,6 +2,7 @@ import type {
   AuthSessionState,
   ClinicalEntry,
   EntryCategory,
+  EntryImage,
   EntrySourceRelationship,
   KnowledgeCategory,
   ReviewedStagedPayload,
@@ -10,6 +11,7 @@ import type {
 } from "../types";
 import { canReviewEntry } from "../types";
 import { slugifyTitle } from "../sanitize";
+import { hydrateRichProposalSections } from "./segment-formatter";
 import type {
   ReviewDecisionAction,
   ReviewProposalDetailResponse,
@@ -115,6 +117,7 @@ export interface EditableReviewFormState {
   dosha_tags_text: string;
   species_tags_text: string;
   sections: Array<{ title: string; html: string }>;
+  images: EntryImage[];
   relationship_type: EntrySourceRelationship;
   clinical_notes: string;
 }
@@ -147,19 +150,32 @@ export function buildInitialReviewFormState(
   const slug =
     reviewed?.slug ?? (prop.proposed_slug || slugifyTitle(title) || "clinical-entry");
   const category = reviewed?.category ?? prop.proposed_category ?? "Disease";
-  const sanskritName =
-    reviewed?.sanskrit_name ?? orig?.sanskrit_name ?? detail.originalTerm ?? "";
   const summary = reviewed?.summary ?? orig?.summary ?? orig?.description ?? "";
   const doshaTags = reviewed?.dosha_tags ?? orig?.dosha_tags ?? [];
   const speciesTags =
     reviewed?.species_tags ??
     (orig?.species_tags?.length ? orig.species_tags : ["Cattle", "Buffalo"]);
 
+  const hydrated = hydrateRichProposalSections({
+    proposalTitle: title,
+    originalTerm: detail.originalTerm,
+    summary,
+    extractedPayload: orig,
+    segment: detail.segment,
+  });
+
+  const sanskritName =
+    reviewed?.sanskrit_name ??
+    (orig?.sanskrit_name ||
+      hydrated.sanskritNameSuggested ||
+      detail.originalTerm ||
+      "");
+
   const rawSections =
     reviewed?.sections?.length
       ? reviewed.sections
-      : orig?.sections?.length
-      ? orig.sections
+      : hydrated.sections.length
+      ? hydrated.sections
       : [
           {
             title: detail.knowledgeCategory
@@ -182,6 +198,7 @@ export function buildInitialReviewFormState(
       title: String(s.title ?? ""),
       html: String(s.html ?? ""),
     })),
+    images: reviewed?.images ?? orig?.images ?? [],
     relationship_type: reviewed?.relationship_type ?? "primary_source",
     clinical_notes: reviewed?.clinical_notes ?? "",
   };
@@ -203,6 +220,7 @@ export function serializeFormToDraftInput(
       title: s.title.trim(),
       html: s.html,
     })),
+    images: form.images,
     relationship_type: form.relationship_type,
     clinical_notes: form.clinical_notes.trim(),
   };
@@ -275,17 +293,7 @@ export function validateReviewDecisionClient(params: {
     if (!params.confirmMerge) {
       return {
         ok: false,
-        error: "Confirm the side-by-side comparison before appending this content.",
-      };
-    }
-    if (
-      params.targetEntry.status === "published" &&
-      !params.confirmPublishedTarget
-    ) {
-      return {
-        ok: false,
-        error:
-          "Target entry is currently published. Acknowledge moving it into 'in_review' for re-verification before merging.",
+        error: "Confirm the side-by-side comparison before submitting this merge.",
       };
     }
   }
@@ -304,13 +312,10 @@ export function formatReviewApiErrorMessage(
     return "Your session has expired. Please sign in again to continue reviewing.";
   }
   if (status === 403 || code === "FORBIDDEN") {
-    return "Access denied: only Clinical Reviewer or Administrator accounts can perform review actions.";
+    return "Access denied: only Administrator accounts can perform review actions.";
   }
   if (status === 409 && code === "VERSION_CONFLICT") {
     return "This proposal was updated by another session while you were editing. Refresh the proposal to review the latest version before submitting.";
-  }
-  if (status === 409 && code === "PUBLISHED_TARGET_CONFIRMATION_REQUIRED") {
-    return "This merge targets a live published entry. Check the explicit confirmation box before merging.";
   }
   return raw || `Request failed (HTTP ${status}). No changes were saved.`;
 }

@@ -65,7 +65,9 @@ export function ClinicalLedgerClient({
       const inMeta =
         e.title.toLowerCase().includes(q) ||
         e.sanskrit_name.toLowerCase().includes(q) ||
-        e.summary.toLowerCase().includes(q);
+        e.summary.toLowerCase().includes(q) ||
+        e.dosha_tags.some((tag) => tag.toLowerCase().includes(q)) ||
+        e.species_tags.some((tag) => tag.toLowerCase().includes(q));
       if (inMeta) return true;
       return e.sections.some(
         (s) =>

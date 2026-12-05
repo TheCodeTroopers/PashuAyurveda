@@ -284,3 +284,43 @@ def test_fastapi_health_and_internal_auth() -> None:
     # When INTERNAL_API_TOKEN is empty, fail closed with 503
     unconfigured_app = create_app(Settings(INTERNAL_API_TOKEN=""), repo=repo)
     assert TestClient(unconfigured_app).get("/internal/status").status_code == 503
+
+
+def test_post_extraction_raw_file_purge_only_after_commit() -> None:
+    class PurgingRepo(InMemoryFakeRepository):
+        def __init__(self) -> None:
+            super().__init__()
+            self.purged_paths: list[str] = []
+
+        def delete_source_object_and_mark_purged(
+            self, *, source_document_id: str, storage_path: str
+        ) -> bool:
+            self.purged_paths.append(storage_path)
+            self.storage_objects.pop(storage_path, None)
+            return True
+
+    repo = PurgingRepo()
+    repo.add_job(
+        job_id="job-purge",
+        doc_id="doc-purge",
+        storage_path="raw/purge.pdf",
+        content=_make_sample_pdf_bytes(),
+    )
+    outcomes = WorkerRunner(_test_settings(), repo=repo).run_once()
+    assert outcomes[0].status == "succeeded"
+    assert repo.purged_paths == ["raw/purge.pdf"]
+    assert "raw/purge.pdf" not in repo.storage_objects
+    assert "doc-purge" in repo.segments_by_doc
+
+    # If DB save fails, the raw file MUST remain in storage for retry
+    repo_fail = PurgingRepo()
+    repo_fail.raise_on_complete = RuntimeError("db error")
+    repo_fail.add_job(
+        job_id="job-keep",
+        doc_id="doc-keep",
+        storage_path="raw/keep.pdf",
+        content=_make_sample_pdf_bytes(),
+    )
+    WorkerRunner(_test_settings(), repo=repo_fail).run_once()
+    assert repo_fail.purged_paths == []
+    assert "raw/keep.pdf" in repo_fail.storage_objects

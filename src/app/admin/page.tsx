@@ -7,17 +7,36 @@ import {
   listEntries,
   listSourceDocuments,
 } from "@/lib/repository";
-import { canManageUsers } from "@/lib/types";
+import { loadExtractionViewerInitialData } from "@/lib/extraction-viewer-server";
+import { isAdmin } from "@/lib/types";
 import { SiteShell } from "@/components/SiteShell";
-import { AdminConsoleClient } from "@/components/AdminConsoleClient";
+import {
+  AdminConsoleClient,
+  type AdminTabKey,
+} from "@/components/AdminConsoleClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminPage() {
-  const session = await getServerSessionState();
-  const { entries: publicEntries } = await listEntries({ includeNonPublished: false });
+const VALID_TABS = new Set<AdminTabKey>([
+  "overview",
+  "documents",
+  "extractions",
+  "review",
+  "repository",
+  "access",
+]);
 
-  if (!canManageUsers(session.role)) {
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string; doc?: string }>;
+}) {
+  const session = await getServerSessionState();
+  const { entries: publicEntries } = await listEntries({
+    includeNonPublished: false,
+  });
+
+  if (!isAdmin(session.role)) {
     return (
       <SiteShell session={session} entriesForSearch={publicEntries}>
         <div className="max-w-lg mx-auto rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-8 text-center space-y-4">
@@ -28,8 +47,10 @@ export default async function AdminPage() {
             Administrator Access Required
           </h2>
           <p className="text-sm text-[var(--ink-soft)] leading-relaxed">
-            Your current role is <strong className="capitalize">{session.role}</strong>. Only{" "}
-            <strong>Admin</strong> accounts can manage user RBAC roles, database backups, and audit logs.
+            Your current role is{" "}
+            <strong className="capitalize">{session.role}</strong>. Only{" "}
+            <strong>Admin</strong> accounts can manage Drive uploads,
+            extraction, knowledge review, and published repository entries.
           </p>
           <Link
             href="/"
@@ -42,13 +63,29 @@ export default async function AdminPage() {
     );
   }
 
-  const [{ entries: allEntries, dbEmpty }, profiles, auditLogs, sourceDocuments] =
-    await Promise.all([
-      listEntries({ includeNonPublished: true }),
-      listAllProfiles(),
-      listAuditLogs(40),
-      listSourceDocuments(100),
-    ]);
+  const sp = await searchParams;
+  const initialTab: AdminTabKey =
+    sp.tab && VALID_TABS.has(sp.tab as AdminTabKey)
+      ? (sp.tab as AdminTabKey)
+      : "overview";
+
+  const [
+    { entries: allEntries, dbEmpty },
+    profiles,
+    auditLogs,
+    sourceDocuments,
+  ] = await Promise.all([
+    listEntries({ includeNonPublished: true }),
+    listAllProfiles(),
+    listAuditLogs(40),
+    listSourceDocuments(100),
+  ]);
+
+  const viewerData = await loadExtractionViewerInitialData(
+    session.configured,
+    sourceDocuments,
+    sp.doc
+  );
 
   return (
     <SiteShell session={session} entriesForSearch={publicEntries}>
@@ -59,6 +96,8 @@ export default async function AdminPage() {
         auditLogs={auditLogs}
         sourceDocuments={sourceDocuments}
         dbEmpty={dbEmpty}
+        initialTab={initialTab}
+        extractionViewerData={viewerData}
       />
     </SiteShell>
   );

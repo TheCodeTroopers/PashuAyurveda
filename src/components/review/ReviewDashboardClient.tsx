@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ChevronLeft,
@@ -38,6 +39,7 @@ import { ReviewProposalWorkbench } from "./ReviewProposalWorkbench";
 interface ReviewDashboardClientProps {
   session: AuthSessionState;
   availableEntries: ClinicalEntry[];
+  embedded?: boolean;
 }
 
 interface StatusCounts {
@@ -78,7 +80,9 @@ const STATUS_BADGES: Record<
 export function ReviewDashboardClient({
   session,
   availableEntries,
+  embedded = false,
 }: ReviewDashboardClientProps) {
+  const router = useRouter();
   const [counts, setCounts] = useState<StatusCounts>({
     pending: null,
     needs_revision: null,
@@ -106,6 +110,7 @@ export function ReviewDashboardClient({
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(
     null
   );
+
   const [workbenchDirty, setWorkbenchDirty] = useState<boolean>(false);
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
 
@@ -271,12 +276,14 @@ export function ReviewDashboardClient({
     setLoadingQueue(true);
     setQueueError(null);
     setRefreshNonce((n) => n + 1);
+    router.refresh();
   };
 
   const handleDecisionCompleted = () => {
     setWorkbenchDirty(false);
     setLoadingQueue(true);
     setRefreshNonce((n) => n + 1);
+    router.refresh();
   };
 
   const totalCount = queueData?.total ?? 0;
@@ -314,65 +321,63 @@ export function ReviewDashboardClient({
 
   return (
     <div className="space-y-6">
-      {/* Page Header & Safety Boundary Notice */}
-      <section className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--sage-deep)]">
-              <ClipboardCheck className="w-4 h-4" />
-              <span>Stage 5B · Doctor Knowledge Review Workbench</span>
+      {!embedded && (
+        <section className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--sage-deep)]">
+                <ClipboardCheck className="w-4 h-4" />
+                <span>Admin Review &amp; Approval</span>
+              </div>
+              <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-[var(--ink)]">
+                Veterinary Knowledge Verification
+              </h2>
+              <p className="text-xs sm:text-sm text-[var(--ink-soft)] max-w-3xl">
+                Inspect AI-extracted veterinary Ayurveda proposals alongside
+                verbatim source quotations. Edit, request corrections, reject
+                duplicates, or approve directly into published or in-review
+                monographs.
+              </p>
             </div>
-            <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-[var(--ink)]">
-              Veterinary Knowledge Verification
-            </h2>
-            <p className="text-xs sm:text-sm text-[var(--ink-soft)] max-w-3xl">
-              Inspect AI-extracted veterinary Ayurveda proposals alongside
-              verbatim source quotations. Edit into verified human clinical
-              drafts, request revisions, reject duplicates, or approve into{" "}
-              <code className="font-mono text-xs">in_review</code>{" "}
-              encyclopedia monographs.
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span
+                className={`rounded-full border px-3 py-1 text-xs font-medium ${ROLE_META[session.role].badgeClass}`}
+              >
+                {ROLE_META[session.role].shortLabel}:{" "}
+                {session.profile?.full_name || session.user?.email}
+              </span>
+              <Link
+                href="/admin"
+                className="rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-subtle)]"
+              >
+                Admin Workspace
+              </Link>
+              <button
+                type="button"
+                onClick={handleRefreshAll}
+                disabled={loadingQueue}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-medium hover:bg-[var(--paper-subtle)] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${loadingQueue ? "animate-spin" : ""}`}
+                />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#BE7A2B]/40 bg-[#FBF2E4]/70 px-4 py-2.5 flex items-start gap-2.5 text-xs text-[#6E4011]">
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#8C5416]" />
+            <p>
+              <strong>Clinical Safety Guardrail:</strong> AI confidence scores
+              measure extraction plausibility only. Merging into an existing
+              published entry keeps the live entry visible while appending
+              reviewed sections and source citations.
             </p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <span
-              className={`rounded-full border px-3 py-1 text-xs font-medium ${ROLE_META[session.role].badgeClass}`}
-            >
-              {ROLE_META[session.role].shortLabel}:{" "}
-              {session.profile?.full_name || session.user?.email}
-            </span>
-            <Link
-              href="/studio"
-              className="rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-subtle)]"
-            >
-              Editorial Studio
-            </Link>
-            <button
-              type="button"
-              onClick={handleRefreshAll}
-              disabled={loadingQueue}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-medium hover:bg-[var(--paper-subtle)] disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${loadingQueue ? "animate-spin" : ""}`}
-              />
-              <span>Refresh</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-[#BE7A2B]/40 bg-[#FBF2E4]/70 px-4 py-2.5 flex items-start gap-2.5 text-xs text-[#6E4011]">
-          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#8C5416]" />
-          <p>
-            <strong>Clinical Safety Guardrail:</strong> AI confidence scores
-            measure extraction plausibility only—never clinical accuracy or
-            safety. Approving a proposal creates or updates an encyclopedia
-            monograph in <strong>In Review</strong> status and never publishes
-            automatically. Original extracted text and citations remain
-            immutable.
-          </p>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* Live Database Summary Counts */}
       <section className="space-y-2">

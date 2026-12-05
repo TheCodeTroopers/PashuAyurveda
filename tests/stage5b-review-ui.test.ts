@@ -21,6 +21,16 @@ import {
   type ReviewProposalDetailResponse,
   type ReviewStorePort,
 } from "../src/lib/review/review-service";
+import {
+  calculateScaledDimensions,
+  formatCompressedFileName,
+} from "../src/lib/image-compress";
+import { buildHerbIndex } from "../src/lib/herb-index";
+import {
+  formatSegmentBlocksToSections,
+  hydrateRichProposalSections,
+} from "../src/lib/review/segment-formatter";
+import { normalizeUserRole } from "../src/lib/types";
 import type {
   AuthSessionState,
   ClinicalEntry,
@@ -33,9 +43,9 @@ function makeSession(
 ): AuthSessionState {
   return {
     configured: true,
-    user: { id: "u-1", email: "doc@pashu.org" },
+    user: { id: "u-1", email: "admin@pashu.org" },
     profile: null,
-    role: "reviewer",
+    role: "admin",
     isDemoPreview: false,
     ...overrides,
   };
@@ -196,9 +206,14 @@ function makeSampleDetail(overrides?: {
   };
 }
 
-test("Phase 8 (1-4): Access control gating for unauthenticated, viewer, editor, reviewer, and admin", () => {
+test("Phase 8 (1-4): Two-role access control gating (user denied, admin allowed, demo preview blocked)", () => {
+  assert.equal(normalizeUserRole("viewer"), "user");
+  assert.equal(normalizeUserRole("editor"), "user");
+  assert.equal(normalizeUserRole("reviewer"), "admin");
+  assert.equal(normalizeUserRole("admin"), "admin");
+
   assert.equal(
-    getReviewPageAccessDecision(makeSession({ user: null, role: "viewer" })),
+    getReviewPageAccessDecision(makeSession({ user: null, role: "user" })),
     "redirect_login"
   );
   assert.equal(
@@ -206,16 +221,8 @@ test("Phase 8 (1-4): Access control gating for unauthenticated, viewer, editor, 
     "redirect_login"
   );
   assert.equal(
-    getReviewPageAccessDecision(makeSession({ role: "viewer" })),
+    getReviewPageAccessDecision(makeSession({ role: "user" })),
     "forbidden_role"
-  );
-  assert.equal(
-    getReviewPageAccessDecision(makeSession({ role: "editor" })),
-    "forbidden_role"
-  );
-  assert.equal(
-    getReviewPageAccessDecision(makeSession({ role: "reviewer" })),
-    "authorized"
   );
   assert.equal(
     getReviewPageAccessDecision(makeSession({ role: "admin" })),
@@ -342,15 +349,15 @@ test("Phase 8 (8-12): Form edits preserve original payload, revision/reject requ
   });
   assert.equal(mergeNoTarget.ok, false);
 
-  const mergeNoPubConfirm = validateReviewDecisionClient({
+  const mergeNoComparisonConfirm = validateReviewDecisionClient({
     action: "approve_merge",
     form: editedForm,
     reviewerNotes: "",
     targetEntry: publishedTarget,
-    confirmMerge: true,
+    confirmMerge: false,
     confirmPublishedTarget: false,
   });
-  assert.equal(mergeNoPubConfirm.ok, false);
+  assert.equal(mergeNoComparisonConfirm.ok, false);
 
   const mergeOk = validateReviewDecisionClient({
     action: "approve_merge",
@@ -358,7 +365,7 @@ test("Phase 8 (8-12): Form edits preserve original payload, revision/reject requ
     reviewerNotes: "Verified against source segment.",
     targetEntry: publishedTarget,
     confirmMerge: true,
-    confirmPublishedTarget: true,
+    confirmPublishedTarget: false,
   });
   assert.equal(mergeOk.ok, true);
 
@@ -412,18 +419,18 @@ test("Phase 8 (8-12): Form edits preserve original payload, revision/reject requ
     },
   };
 
-  const listCheck = await listReviewProposals(mockStore, "reviewer", {});
+  const listCheck = await listReviewProposals(mockStore, "admin", {});
   assert.equal(listCheck.ok, true);
   const detailCheck = await getReviewProposalDetail(
     mockStore,
-    "reviewer",
+    "admin",
     detail.proposal.id
   );
   assert.equal(detailCheck.ok, true);
 
   const createOutcome = await executeReviewDecision(
     mockStore,
-    { userId: "reviewer-1", email: "doc@pashu.org", role: "reviewer" },
+    { userId: "admin-1", email: "doc@pashu.org", role: "admin" },
     detail.proposal.id,
     {
       action: "approve_create",
@@ -444,7 +451,7 @@ test("Phase 8 (8-12): Form edits preserve original payload, revision/reject requ
   }
 });
 
-test("Phase 8 (13-14): Concurrency conflicts, expired sessions, and API error formatting surface cleanly", () => {
+test("Phase 8 (13-15): API error formatting, image resize calculations, and dynamic herb index", () => {
   const err401 = formatReviewApiErrorMessage(401, {
     code: "UNAUTHENTICATED",
     error: "Authentication required.",
@@ -455,7 +462,7 @@ test("Phase 8 (13-14): Concurrency conflicts, expired sessions, and API error fo
     code: "FORBIDDEN",
     error: "Denied",
   });
-  assert.match(err403, /Clinical Reviewer or Administrator/i);
+  assert.match(err403, /Administrator/i);
 
   const err409Version = formatReviewApiErrorMessage(409, {
     code: "VERSION_CONFLICT",
@@ -467,4 +474,120 @@ test("Phase 8 (13-14): Concurrency conflicts, expired sessions, and API error fo
     error: "Database timeout",
   });
   assert.equal(err500, "Database timeout");
+
+  assert.deepEqual(calculateScaledDimensions(2560, 1280, 1280), {
+    width: 1280,
+    height: 640,
+  });
+  assert.deepEqual(calculateScaledDimensions(800, 600, 1280), {
+    width: 800,
+    height: 600,
+  });
+  assert.equal(
+    formatCompressedFileName("wound_plate.PNG", "image/webp"),
+    "wound_plate.webp"
+  );
+
+  const herbs = buildHerbIndex([
+    {
+      id: "entry-acacia",
+      slug: "acacia-concinna",
+      category: "Fundamentals",
+      icon: "🌿",
+      title: "Acacia concinna",
+      sanskrit_name: "Shikakai / Saptala",
+      dosha_tags: ["Kapha"],
+      species_tags: ["Cattle"],
+      summary: "Medicinal plant used topically for dermatological washing.",
+      sections: [
+        {
+          title: "Botanical Description & Parts Used",
+          html: "<p>Pods and bark are prepared as a gentle herbal wash.</p>",
+        },
+      ],
+      images: [],
+      status: "published",
+      review_note: "",
+      author_id: null,
+      author_name: "Admin",
+      reviewed_by: null,
+      published_at: "2026-01-01T00:00:00.000Z",
+      sort_order: 1,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+    },
+  ]);
+  assert.ok(herbs.some((h) => h.name === "Acacia concinna"));
+
+  // Hydrating Stage 5A stub proposal preserves Definition, Root Concept, Key Terms table, Veterinary Applications, Context
+  const sampleSeg = {
+    id: "seg-kayachikitsa",
+    source_document_id: "doc-1",
+    segment_order: 1,
+    detected_heading: "1. Kayachikitsa (कायचिकित्सा) — Internal Medicine",
+    extracted_text: "Definition: The branch concerned with alleviating diseases.",
+    start_page: null,
+    end_page: null,
+    detected_concept: "",
+    structured_extraction: {
+      blocks: [
+        {
+          type: "heading",
+          text: "1. Kayachikitsa (कायचिकित्सा) — Internal Medicine",
+        },
+        {
+          type: "paragraph",
+          text: "Definition: The branch concerned with alleviating diseases affecting the entire body.",
+        },
+        {
+          type: "paragraph",
+          text: "Root concept: Kaaya relates to Agni (digestive fire) — governs digestion and metabolism.",
+        },
+        { type: "paragraph", text: "Key Terms" },
+        {
+          type: "table",
+          rows: [
+            ["Sanskrit Term", "Meaning"],
+            ["ज्वर (Jvara)", "Fever"],
+            ["अतिसार (Atisara)", "Diarrhoea"],
+          ],
+        },
+        { type: "paragraph", text: "Veterinary Applications" },
+        {
+          type: "paragraph",
+          text: "Digestive disorders, metabolic diseases, fever.",
+        },
+        { type: "paragraph", text: "Context" },
+        {
+          type: "paragraph",
+          text: "Corresponds to general/internal medicine.",
+        },
+      ],
+    },
+  };
+
+  const formatted = formatSegmentBlocksToSections({ segment: sampleSeg });
+  assert.ok(formatted.some((s) => s.title === "Definition & Overview"));
+  assert.ok(formatted.some((s) => s.title === "Key Terms" && s.html.includes("<table class=\"data-table\">")));
+  assert.ok(formatted.some((s) => s.title === "Veterinary Applications"));
+  assert.ok(formatted.some((s) => s.title === "Context"));
+
+  const hydrated = hydrateRichProposalSections({
+    proposalTitle: "Kayachikitsa",
+    originalTerm: "Kayachikitsa",
+    summary: "Branch of internal medicine",
+    extractedPayload: {
+      sections: [
+        {
+          title: "Extracted Proposal (treatment procedure)",
+          html: "<p>Branch of internal medicine</p><blockquote>1. Kayachikitsa</blockquote>",
+        },
+      ],
+    },
+    segment: sampleSeg,
+  });
+  assert.equal(hydrated.sanskritNameSuggested, "कायचिकित्सा");
+  assert.ok(hydrated.sections.length >= 4);
+  assert.ok(hydrated.sections.some((s) => s.html.includes("Root concept:")));
+  assert.ok(hydrated.sections.some((s) => s.html.includes("ज्वर (Jvara)")));
 });
