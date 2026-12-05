@@ -415,6 +415,22 @@ export interface StagedEntryPayload {
   extraction_metadata?: Record<string, unknown>;
 }
 
+export interface ReviewedStagedPayload {
+  title: string;
+  slug: string;
+  category: EntryCategory;
+  icon?: string;
+  sanskrit_name: string;
+  summary: string;
+  dosha_tags: string[];
+  species_tags: string[];
+  sections: EntrySection[];
+  knowledge_category?: KnowledgeCategory | null;
+  original_term?: string;
+  relationship_type?: EntrySourceRelationship;
+  clinical_notes?: string;
+}
+
 export interface StagedEntry {
   id: string;
   ingestion_job_id: string;
@@ -428,14 +444,19 @@ export interface StagedEntry {
   proposed_slug: string;
   proposed_category: EntryCategory;
   matched_entry_id: string | null;
+  reviewed_entry_id?: string | null;
   published_entry_id: string | null;
   proposed_action: StagedAction;
   confidence_score: number;
   extracted_payload: StagedEntryPayload;
+  reviewed_payload?: ReviewedStagedPayload | Record<string, unknown> | null;
   review_status: StagedReviewStatus;
   reviewer_notes: string;
   reviewed_by: string | null;
   reviewed_at: string | null;
+  last_edited_by?: string | null;
+  last_edited_at?: string | null;
+  review_version?: number;
   created_at: string;
   updated_at: string;
 }

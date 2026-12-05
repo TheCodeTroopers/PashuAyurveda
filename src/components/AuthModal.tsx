@@ -46,6 +46,12 @@ export function AuthModal({ open, onClose, session }: AuthModalProps) {
       if (res.ok) {
         showToast(res.message, "success");
         onClose();
+        if (typeof window !== "undefined") {
+          const next = new URLSearchParams(window.location.search).get("next");
+          if (next && next.startsWith("/") && !next.startsWith("//")) {
+            router.push(next);
+          }
+        }
         router.refresh();
       } else {
         showToast(res.message, "error");

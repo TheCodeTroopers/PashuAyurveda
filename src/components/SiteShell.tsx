@@ -8,6 +8,7 @@ import {
   Sprout,
   Bookmark,
   PenSquare,
+  ClipboardCheck,
   ShieldCheck,
   Search,
   UserCheck,
@@ -21,6 +22,7 @@ import {
   ROLE_META,
   canAccessStudio,
   canManageUsers,
+  canReviewEntry,
 } from "@/lib/types";
 import { AuthModal } from "./AuthModal";
 import { CommandSearchModal } from "./CommandSearchModal";
@@ -40,6 +42,17 @@ export function SiteShell({
   const [authOpen, setAuthOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!session.user && typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("auth") === "signin") {
+        const timer = window.setTimeout(() => setAuthOpen(true), 0);
+        return () => window.clearTimeout(timer);
+      }
+    }
+    return undefined;
+  }, [session.user]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -80,6 +93,13 @@ export function SiteShell({
       icon: PenSquare,
       show: canAccessStudio(session.role),
       match: (p: string) => p.startsWith("/studio"),
+    },
+    {
+      href: "/review",
+      label: "Clinical Review",
+      icon: ClipboardCheck,
+      show: canReviewEntry(session.role),
+      match: (p: string) => p.startsWith("/review"),
     },
     {
       href: "/admin",
