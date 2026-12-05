@@ -231,11 +231,11 @@ export function EntryEditorClient({
     <div className="space-y-6 max-w-4xl mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          href="/studio"
+          href="/admin?tab=repository"
           className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] px-4 py-1.5 text-sm font-medium hover:bg-[var(--paper-subtle)]"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to Studio</span>
+          <span>Back to Admin Repository</span>
         </Link>
 
         <span className="text-xs text-[var(--ink-soft)]">

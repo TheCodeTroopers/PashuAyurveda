@@ -1094,3 +1094,172 @@ export async function executeReviewDecision(
     error: `Unsupported review action: ${String(request.action)}`,
   };
 }
+
+export interface BulkApproveProposalsRequest {
+  proposalIds?: string[];
+  approveAllPending?: boolean;
+  filters?: ReviewProposalsFilter;
+  publishImmediately?: boolean;
+  reviewerNotes?: string;
+}
+
+export interface BulkApproveItemResult {
+  proposalId: string;
+  title: string;
+  ok: boolean;
+  mode?: "create" | "merge";
+  entryId?: string | null;
+  entryStatus?: string | null;
+  error?: string;
+}
+
+export interface BulkApproveProposalsResponse {
+  totalAttempted: number;
+  succeededCount: number;
+  failedCount: number;
+  skippedCount: number;
+  results: BulkApproveItemResult[];
+}
+
+/**
+ * Approves and publishes multiple staged proposals sequentially, preserving each
+ * proposal's hydrated segment content, tables, and source provenance links.
+ */
+export async function executeBulkApproveProposals(
+  store: ReviewStorePort,
+  actor: ReviewActor,
+  request: BulkApproveProposalsRequest
+): Promise<ReviewServiceResult<BulkApproveProposalsResponse>> {
+  if (!canReviewEntry(actor.role)) {
+    return {
+      ok: false,
+      status: 403,
+      code: "FORBIDDEN",
+      error: "Administrator role required to bulk approve proposals.",
+    };
+  }
+
+  const publishImmediately = request.publishImmediately !== false;
+  const reviewerNotes =
+    (request.reviewerNotes ?? "").trim() ||
+    "Bulk approved & published by admin.";
+
+  const targetProposals: StagedEntry[] = [];
+  if (Array.isArray(request.proposalIds) && request.proposalIds.length > 0) {
+    const uniqueIds = Array.from(new Set(request.proposalIds));
+    for (const id of uniqueIds) {
+      const prop = await store.findProposalById(id);
+      if (prop) targetProposals.push(prop);
+    }
+  } else if (request.approveAllPending) {
+    const reqStatus = request.filters?.status;
+    const statusesToLoad: StagedReviewStatus[] =
+      reqStatus === "needs_revision"
+        ? ["needs_revision"]
+        : reqStatus === "pending"
+        ? ["pending"]
+        : ["pending", "needs_revision"];
+
+    for (const st of statusesToLoad) {
+      let offset = 0;
+      const batchSize = 100;
+      while (offset < 500) {
+        const res = await store.listProposals({
+          status: st,
+          knowledgeCategory: request.filters?.knowledgeCategory ?? "all",
+          sourceDocumentId: request.filters?.sourceDocumentId ?? null,
+          proposedAction: request.filters?.proposedAction ?? "all",
+          limit: batchSize,
+          offset,
+        });
+        targetProposals.push(...res.rows);
+        if (res.rows.length < batchSize || targetProposals.length >= 500) break;
+        offset += batchSize;
+      }
+    }
+  } else {
+    return {
+      ok: false,
+      status: 400,
+      code: "VALIDATION_ERROR",
+      error: "Specify proposalIds or set approveAllPending: true.",
+    };
+  }
+
+  const results: BulkApproveItemResult[] = [];
+  let succeededCount = 0;
+  let failedCount = 0;
+  let skippedCount = 0;
+
+  for (const prop of targetProposals) {
+    if (
+      prop.review_status === "approved" ||
+      prop.review_status === "published" ||
+      prop.review_status === "rejected"
+    ) {
+      skippedCount += 1;
+      continue;
+    }
+
+    let useMerge = false;
+    if (prop.proposed_action === "merge" && prop.matched_entry_id) {
+      const targetEntry = await store.findEntryPreviewById(
+        prop.matched_entry_id
+      );
+      if (targetEntry && targetEntry.status !== "archived") {
+        useMerge = true;
+      }
+    }
+
+    try {
+      const outcome = await executeReviewDecision(store, actor, prop.id, {
+        action: useMerge ? "approve_merge" : "approve_create",
+        targetEntryId: useMerge ? prop.matched_entry_id : undefined,
+        publishImmediately,
+        confirmPublishedTarget: true,
+        reviewerNotes,
+        expectedVersion: prop.review_version,
+      });
+
+      if (!outcome.ok) {
+        failedCount += 1;
+        results.push({
+          proposalId: prop.id,
+          title: prop.proposed_title,
+          ok: false,
+          error: outcome.error,
+        });
+      } else {
+        succeededCount += 1;
+        results.push({
+          proposalId: prop.id,
+          title: prop.proposed_title,
+          ok: true,
+          mode: useMerge ? "merge" : "create",
+          entryId: outcome.data.reviewed_entry_id ?? null,
+          entryStatus: outcome.data.entry_status ?? null,
+        });
+      }
+    } catch (err) {
+      failedCount += 1;
+      results.push({
+        proposalId: prop.id,
+        title: prop.proposed_title,
+        ok: false,
+        error: err instanceof Error ? err.message : "Bulk approval error.",
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    data: {
+      totalAttempted: succeededCount + failedCount,
+      succeededCount,
+      failedCount,
+      skippedCount,
+      results,
+    },
+  };
+}

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   checkReviewerSessionError,
+  executeBulkApproveProposals,
   executeReviewDecision,
   getReviewProposalDetail,
   listReviewProposals,
@@ -1008,4 +1009,33 @@ test("Stage 5B Approval Merge Mode: preserves existing sections, enforces explic
       [14, 15]
     );
   }
+});
+
+test("Stage 5B Bulk Approve & Publish All: publishes all pending proposals cleanly and enforces admin-only access", async () => {
+  const harness = makeInMemoryReviewHarness();
+
+  const deniedUser = await executeBulkApproveProposals(
+    harness.store,
+    { userId: "user-1", email: "user@pashu.org", role: "user" },
+    { approveAllPending: true }
+  );
+  assert.equal(deniedUser.ok, false);
+  if (!deniedUser.ok) assert.equal(deniedUser.status, 403);
+
+  const bulkRes = await executeBulkApproveProposals(
+    harness.store,
+    { userId: "admin-1", email: "admin@pashu.org", role: "admin" },
+    { approveAllPending: true, publishImmediately: true }
+  );
+  assert.equal(bulkRes.ok, true);
+  if (!bulkRes.ok) return;
+
+  assert.equal(bulkRes.data.totalAttempted, 3);
+  assert.equal(bulkRes.data.succeededCount, 3);
+  assert.equal(bulkRes.data.failedCount, 0);
+  assert.equal(
+    bulkRes.data.results.every((r) => r.ok && r.entryStatus === "published"),
+    true
+  );
+  assert.equal(harness.entries.get("entry-pub-atisara")?.status, "published");
 });

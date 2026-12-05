@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -15,6 +16,7 @@ import {
   Search,
   ShieldAlert,
 } from "lucide-react";
+import { useToast } from "@/components/ToastContext";
 import {
   ROLE_META,
   type AuthSessionState,
@@ -83,6 +85,7 @@ export function ReviewDashboardClient({
   embedded = false,
 }: ReviewDashboardClientProps) {
   const router = useRouter();
+  const { showToast } = useToast();
   const [counts, setCounts] = useState<StatusCounts>({
     pending: null,
     needs_revision: null,
@@ -113,6 +116,8 @@ export function ReviewDashboardClient({
 
   const [workbenchDirty, setWorkbenchDirty] = useState<boolean>(false);
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkApproving, setBulkApproving] = useState<boolean>(false);
 
   // Warn browser tab/window navigation when unsaved reviewer edits exist
   useEffect(() => {
@@ -281,9 +286,117 @@ export function ReviewDashboardClient({
 
   const handleDecisionCompleted = () => {
     setWorkbenchDirty(false);
+    setSelectedIds([]);
     setLoadingQueue(true);
     setRefreshNonce((n) => n + 1);
     router.refresh();
+  };
+
+  const eligibleVisibleIds = useMemo(
+    () =>
+      visibleProposals
+        .filter(
+          (item) =>
+            item.proposal.review_status === "pending" ||
+            item.proposal.review_status === "needs_revision"
+        )
+        .map((item) => item.proposal.id),
+    [visibleProposals]
+  );
+
+  const allVisibleSelected =
+    eligibleVisibleIds.length > 0 &&
+    eligibleVisibleIds.every((id) => selectedIds.includes(id));
+
+  const toggleSelectProposal = (proposalId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(proposalId)
+        ? prev.filter((id) => id !== proposalId)
+        : [...prev, proposalId]
+    );
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) =>
+        prev.filter((id) => !eligibleVisibleIds.includes(id))
+      );
+    } else {
+      setSelectedIds((prev) =>
+        Array.from(new Set([...prev, ...eligibleVisibleIds]))
+      );
+    }
+  };
+
+  const handleBulkApprove = async (mode: "selected" | "all") => {
+    if (!confirmDiscardUnsaved()) return;
+    if (mode === "selected" && selectedIds.length === 0) return;
+
+    const pendingTotal =
+      (counts.pending ?? 0) + (counts.needs_revision ?? 0);
+    const confirmMsg =
+      mode === "selected"
+        ? `Approve and publish ${selectedIds.length} selected proposal(s) immediately?`
+        : `Approve and publish all eligible pending proposals (${
+            statusFilter === "pending" || statusFilter === "needs_revision"
+              ? totalCount
+              : pendingTotal
+          }) matching your current filters?`;
+
+    if (!window.confirm(confirmMsg)) return;
+
+    setBulkApproving(true);
+    try {
+      const payload =
+        mode === "selected"
+          ? { proposalIds: selectedIds, publishImmediately: true }
+          : {
+              approveAllPending: true,
+              publishImmediately: true,
+              filters: {
+                status:
+                  statusFilter === "pending" || statusFilter === "needs_revision"
+                    ? statusFilter
+                    : "all",
+                knowledgeCategory: categoryFilter,
+                sourceDocumentId: sourceDocFilter || null,
+                proposedAction: actionFilter,
+              },
+            };
+
+      const res = await fetch("/api/review/proposals/bulk-approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(formatReviewApiErrorMessage(res.status, body), "error");
+        return;
+      }
+
+      const data = body as {
+        succeededCount: number;
+        failedCount: number;
+        skippedCount: number;
+      };
+      if (data.failedCount > 0) {
+        showToast(
+          `Approved & published ${data.succeededCount} proposal(s), ${data.failedCount} failed.`,
+          "info"
+        );
+      } else {
+        showToast(
+          `Approved & published ${data.succeededCount} proposal(s) to the live repository.`,
+          "success"
+        );
+      }
+      handleDecisionCompleted();
+    } catch {
+      showToast("Network error while running bulk approve & publish.", "error");
+    } finally {
+      setBulkApproving(false);
+    }
   };
 
   const totalCount = queueData?.total ?? 0;
@@ -510,6 +623,83 @@ export function ReviewDashboardClient({
         </div>
       </section>
 
+      {/* Bulk Approve & Publish Bar */}
+      <section className="rounded-2xl border border-[#6E7A4C]/40 bg-[#EFF2E6]/65 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          {eligibleVisibleIds.length > 0 && (
+            <button
+              type="button"
+              disabled={bulkApproving}
+              onClick={toggleSelectAllVisible}
+              className="rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1 font-medium text-[var(--ink)] hover:bg-[var(--paper)] disabled:opacity-50"
+            >
+              {allVisibleSelected
+                ? `Unselect visible (${eligibleVisibleIds.length})`
+                : `Select visible (${eligibleVisibleIds.length})`}
+            </button>
+          )}
+          {selectedIds.length > 0 && (
+            <button
+              type="button"
+              disabled={bulkApproving}
+              onClick={() => setSelectedIds([])}
+              className="text-[var(--ink-soft)] underline hover:text-[var(--ink)]"
+            >
+              Clear selection ({selectedIds.length})
+            </button>
+          )}
+          <span className="text-[var(--ink-soft)]">
+            {selectedIds.length > 0
+              ? `${selectedIds.length} proposal(s) checked`
+              : "Check items in the queue or publish all pending proposals at once."}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedIds.length > 0 && (
+            <button
+              type="button"
+              disabled={bulkApproving || loadingQueue}
+              onClick={() => void handleBulkApprove("selected")}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ink)] text-[var(--paper-raised)] px-4 py-1.5 text-xs font-medium hover:bg-[var(--sage-deep)] disabled:opacity-50"
+            >
+              {bulkApproving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                Approve &amp; Publish Selected ({selectedIds.length})
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={
+              bulkApproving ||
+              loadingQueue ||
+              ((counts.pending ?? 0) === 0 && (counts.needs_revision ?? 0) === 0)
+            }
+            onClick={() => void handleBulkApprove("all")}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--sage-deep)] text-white px-4 py-1.5 text-xs font-medium hover:opacity-90 disabled:opacity-50"
+          >
+            {bulkApproving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {bulkApproving
+                ? "Publishing All..."
+                : `Approve & Publish All Pending (${
+                    (counts.pending ?? 0) + (counts.needs_revision ?? 0)
+                  })`}
+            </span>
+          </button>
+        </div>
+      </section>
+
       {/* Main Split Workbench: Left Queue + Right Inspector & Editor */}
       <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-6 items-start">
         {/* Queue Column */}
@@ -577,74 +767,92 @@ export function ReviewDashboardClient({
                   Boolean(p.matched_entry_id) ||
                   (p.extracted_payload?.match_suggestions?.length ?? 0) > 0;
 
+                const isEligible =
+                  p.review_status === "pending" ||
+                  p.review_status === "needs_revision";
+                const isChecked = selectedIds.includes(p.id);
+
                 return (
-                  <button
+                  <div
                     key={p.id}
-                    type="button"
-                    onClick={() => handleSelectProposal(p.id)}
-                    className={`w-full text-left p-4 transition-colors space-y-2 ${
+                    className={`flex items-start gap-2.5 p-4 transition-colors ${
                       active
                         ? "bg-[#EFF2E6]/75 border-l-4 border-l-[var(--sage-deep)]"
                         : "hover:bg-[var(--paper)]"
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="font-serif text-sm font-semibold text-[var(--ink)] leading-snug">
-                        {p.proposed_title}
-                      </span>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium shrink-0 ${stMeta.className}`}
-                      >
-                        {stMeta.label}
-                      </span>
-                    </div>
-
-                    <div className="text-[11px] text-[var(--ink-soft)]">
-                      Original term:{" "}
-                      <span className="font-mono text-[var(--ink)]">
-                        {originalTerm}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                      <span className="rounded border border-[var(--line-strong)] bg-[var(--paper-raised)] px-1.5 py-0.5 font-medium text-[var(--ink)]">
-                        {catLabel}
-                      </span>
-                      {typeof p.confidence_score === "number" && (
-                        <span
-                          className="rounded border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-[var(--ink-soft)]"
-                          title="Model extraction score only — does not establish clinical truth"
-                        >
-                          AI est. {Math.round(p.confidence_score * 100)}%
-                          (unverified)
+                    {isEligible && (
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleSelectProposal(p.id)}
+                        aria-label={`Select ${p.proposed_title} for bulk publish`}
+                        className="mt-1 shrink-0 cursor-pointer"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectProposal(p.id)}
+                      className="flex-1 min-w-0 text-left space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-serif text-sm font-semibold text-[var(--ink)] leading-snug">
+                          {p.proposed_title}
                         </span>
-                      )}
-                      {hasMatchSuggestion && (
-                        <span className="inline-flex items-center gap-1 rounded border border-[#BE7A2B]/40 bg-[#FBF2E4] px-1.5 py-0.5 font-medium text-[#8C5416]">
-                          <GitMerge className="w-2.5 h-2.5" />
-                          <span>
-                            {p.proposed_action === "merge"
-                              ? "Match (Merge suggested)"
-                              : "Match candidates"}
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium shrink-0 ${stMeta.className}`}
+                        >
+                          {stMeta.label}
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] text-[var(--ink-soft)]">
+                        Original term:{" "}
+                        <span className="font-mono text-[var(--ink)]">
+                          {originalTerm}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                        <span className="rounded border border-[var(--line-strong)] bg-[var(--paper-raised)] px-1.5 py-0.5 font-medium text-[var(--ink)]">
+                          {catLabel}
+                        </span>
+                        {typeof p.confidence_score === "number" && (
+                          <span
+                            className="rounded border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-[var(--ink-soft)]"
+                            title="Model extraction score only — does not establish clinical truth"
+                          >
+                            AI est. {Math.round(p.confidence_score * 100)}%
+                            (unverified)
+                          </span>
+                        )}
+                        {hasMatchSuggestion && (
+                          <span className="inline-flex items-center gap-1 rounded border border-[#BE7A2B]/40 bg-[#FBF2E4] px-1.5 py-0.5 font-medium text-[#8C5416]">
+                            <GitMerge className="w-2.5 h-2.5" />
+                            <span>
+                              {p.proposed_action === "merge"
+                                ? "Match (Merge suggested)"
+                                : "Match candidates"}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--ink-soft)]">
+                        <span className="inline-flex items-center gap-1 truncate max-w-[200px]">
+                          <FileText className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            {item.sourceDocument?.filename ?? "Source document"}
                           </span>
                         </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--ink-soft)]">
-                      <span className="inline-flex items-center gap-1 truncate max-w-[200px]">
-                        <FileText className="w-3 h-3 shrink-0" />
-                        <span className="truncate">
-                          {item.sourceDocument?.filename ?? "Source document"}
-                        </span>
-                      </span>
-                      {p.extracted_payload?.evidence?.heading && (
-                        <span className="truncate max-w-[140px]">
-                          &middot; {p.extracted_payload.evidence.heading}
-                        </span>
-                      )}
-                    </div>
-                  </button>
+                        {p.extracted_payload?.evidence?.heading && (
+                          <span className="truncate max-w-[140px]">
+                            &middot; {p.extracted_payload.evidence.heading}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  </div>
                 );
               })}
             </div>
