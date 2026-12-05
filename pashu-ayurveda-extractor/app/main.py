@@ -2,6 +2,8 @@ from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI
 
+from app.ai_extraction.provider import LLMProvider
+from app.ai_extraction.repository import AIExtractorRepositoryPort
 from app.api.health import router as health_router
 from app.api.internal import router as internal_router
 from app.config import Settings, get_settings
@@ -15,6 +17,8 @@ def create_app(
     settings: Settings | None = None,
     *,
     repo: ExtractorRepositoryPort | None = None,
+    ai_repo: AIExtractorRepositoryPort | None = None,
+    ai_provider: LLMProvider | None = None,
 ) -> FastAPI:
     resolved_settings = settings or get_settings()
     configure_logging(resolved_settings.LOG_LEVEL)
@@ -38,6 +42,8 @@ def create_app(
     )
     app.state.settings = resolved_settings
     app.state.repo = repo
+    app.state.ai_repo = ai_repo
+    app.state.ai_provider = ai_provider
     app.include_router(health_router)
     app.include_router(internal_router)
     return app

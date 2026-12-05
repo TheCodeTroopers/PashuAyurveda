@@ -307,6 +307,61 @@ export interface DocumentSegment {
 
 export type StagedAction = "create" | "merge";
 
+export type KnowledgeCategory =
+  | "disease"
+  | "symptom"
+  | "medicinal_plant"
+  | "formulation"
+  | "formulation_ingredient"
+  | "preparation_method"
+  | "treatment_procedure"
+  | "concept_relationship";
+
+export type AIExtractionJobStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+export type AIExtractionStage =
+  | "init"
+  | "loading_segments"
+  | "matching"
+  | "extracting"
+  | "validating"
+  | "saving"
+  | "done"
+  | "failed";
+
+export interface AIExtractionJob {
+  id: string;
+  source_document_id: string;
+  source_ingestion_job_id: string;
+  idempotency_key: string | null;
+  status: AIExtractionJobStatus;
+  current_stage: AIExtractionStage;
+  progress: number;
+  total_batches: number;
+  completed_batches: number;
+  retry_count: number;
+  max_retries: number;
+  worker_id: string | null;
+  lease_expires_at: string | null;
+  last_heartbeat_at: string | null;
+  failure_stage: string | null;
+  error_details: Record<string, unknown>;
+  provider_name: string;
+  model_name: string;
+  prompt_version: string;
+  proposals_created: number;
+  extraction_metadata: Record<string, unknown>;
+  triggered_by: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
 export type StagedReviewStatus =
   | "pending"
   | "needs_revision"
@@ -322,12 +377,53 @@ export interface StagedEntryPayload {
   sections: EntrySection[];
   images: EntryImage[];
   source_segment_ids: string[];
+  knowledge_category?: KnowledgeCategory;
+  original_term?: string;
+  proposed_display_term?: string;
+  description?: string;
+  attributes?: Record<string, unknown>;
+  related_concepts?: Array<{
+    term: string;
+    category?: KnowledgeCategory | null;
+    relationship_type?: string;
+  }>;
+  relationship_type?: string | null;
+  evidence_strength?: "explicit" | "mentioned_without_detail";
+  uncertainty_note?: string | null;
+  confidence_disclaimer?: string;
+  evidence?: {
+    supporting_quote?: string;
+    source_document_id?: string;
+    source_segment_id?: string;
+    segment_order?: number;
+    heading?: string;
+    start_page?: number | null;
+    end_page?: number | null;
+    page_range_label?: string | null;
+    segment_extraction_metadata?: Record<string, unknown>;
+  };
+  match_suggestions?: Array<{
+    match_source: string;
+    record_id: string;
+    title: string;
+    slug?: string;
+    category: string;
+    match_type: string;
+    score: number;
+    rationale: string;
+  }>;
+  extraction_metadata?: Record<string, unknown>;
 }
 
 export interface StagedEntry {
   id: string;
   ingestion_job_id: string;
+  ai_extraction_job_id?: string | null;
   source_document_id: string;
+  source_segment_id?: string | null;
+  knowledge_category?: KnowledgeCategory | null;
+  original_term?: string;
+  proposal_fingerprint?: string | null;
   proposed_title: string;
   proposed_slug: string;
   proposed_category: EntryCategory;

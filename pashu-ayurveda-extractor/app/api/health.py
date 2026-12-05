@@ -49,4 +49,6 @@ def health_check(request: Request, response: Response) -> dict[str, object]:
         "ocr_enabled": settings.OCR_ENABLED,
         "ocr_languages": settings.OCR_LANGUAGES,
         "ocr_binary_available": ocr_binary_available,
+        "ai_provider": settings.AI_EXTRACTOR_PROVIDER,
+        "ai_provider_configured": settings.is_ai_provider_configured(),
     }

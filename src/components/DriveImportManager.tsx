@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Cloud,
   Folder,
@@ -24,6 +25,7 @@ import {
   X,
   ScanText,
   Layers,
+  Sparkles,
 } from "lucide-react";
 import type {
   DocumentImportResult,
@@ -107,6 +109,7 @@ export function DriveImportManager({
   const [docsLoading, setDocsLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [processingDocId, setProcessingDocId] = useState<string | null>(null);
+  const [aiExtractingDocId, setAiExtractingDocId] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
 
   // Segments inspection modal
@@ -559,6 +562,29 @@ export function DriveImportManager({
       showToast("Network error while queueing extraction job.", "error");
     } finally {
       setProcessingDocId(null);
+    }
+  };
+
+  const handleQueueAIExtract = async (docId: string, filename: string) => {
+    if (!canUseLiveApi) return;
+    setAiExtractingDocId(docId);
+    try {
+      const res = await fetch(`/api/drive/documents/${docId}/ai-extract`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error ?? "Failed to queue AI knowledge extraction.", "error");
+        return;
+      }
+      showToast(
+        `Queued AI extraction job for "${filename}". View progress in AI Extraction Results.`,
+        "success"
+      );
+    } catch {
+      showToast("Network error while queueing AI extraction job.", "error");
+    } finally {
+      setAiExtractingDocId(null);
     }
   };
 
@@ -1328,14 +1354,45 @@ export function DriveImportManager({
                           {(segCount > 0 ||
                             doc.processing_status === "extracted") &&
                             canUseLiveApi && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenSegments(doc.id)}
-                                className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--paper-subtle)]"
-                              >
-                                <Eye className="w-3 h-3" />
-                                <span>Segments</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenSegments(doc.id)}
+                                  className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--paper-subtle)]"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>Segments</span>
+                                </button>
+                                {doc.processing_status === "extracted" && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={aiExtractingDocId === doc.id}
+                                      onClick={() =>
+                                        handleQueueAIExtract(doc.id, doc.filename)
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-full border border-[var(--sage-deep)]/40 bg-[#EFF2E6] text-[#44502A] px-2.5 py-1 text-[11px] font-medium hover:opacity-90 disabled:opacity-50"
+                                    >
+                                      {aiExtractingDocId === doc.id ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Sparkles className="w-3 h-3" />
+                                      )}
+                                      <span>
+                                        {aiExtractingDocId === doc.id
+                                          ? "Queueing AI..."
+                                          : "AI Extract"}
+                                      </span>
+                                    </button>
+                                    <Link
+                                      href={`/admin/extractions?doc=${doc.id}`}
+                                      className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--paper-subtle)]"
+                                    >
+                                      <span>AI Results</span>
+                                    </Link>
+                                  </>
+                                )}
+                              </>
                             )}
 
                           {doc.drive_web_view_link && (

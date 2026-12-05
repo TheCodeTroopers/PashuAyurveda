@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ShieldCheck,
@@ -10,6 +11,7 @@ import {
   Upload,
   History,
   Check,
+  Sparkles,
 } from "lucide-react";
 import {
   AuditLog,
@@ -96,16 +98,27 @@ export function AdminConsoleClient({
   return (
     <div className="space-y-7">
       <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-6 space-y-2">
-        <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--brick)]">
-          <ShieldCheck className="w-4 h-4" />
-          <span>Administrator Governance</span>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--brick)]">
+              <ShieldCheck className="w-4 h-4" />
+              <span>Administrator Governance</span>
+            </div>
+            <h2 className="font-serif text-2xl sm:text-3xl font-semibold">
+              RBAC &amp; Repository Administration
+            </h2>
+            <p className="text-sm text-[var(--ink-soft)] max-w-2xl">
+              Manage clinician access roles, seed or back up the clinical ledger in Supabase Postgres, and inspect system audit history.
+            </p>
+          </div>
+          <Link
+            href="/admin/extractions"
+            className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-subtle)] shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[var(--sage-deep)]" />
+            <span>AI Extraction Results Viewer</span>
+          </Link>
         </div>
-        <h2 className="font-serif text-2xl sm:text-3xl font-semibold">
-          RBAC &amp; Repository Administration
-        </h2>
-        <p className="text-sm text-[var(--ink-soft)] max-w-2xl">
-          Manage clinician access roles, seed or back up the clinical ledger in Supabase Postgres, and inspect system audit history.
-        </p>
       </div>
 
       {/* RBAC Matrix */}
