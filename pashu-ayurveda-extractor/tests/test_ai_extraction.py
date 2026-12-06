@@ -10,7 +10,9 @@ from app.ai_extraction.provider import (
     AIProviderNotConfiguredError,
     MockLLMProvider,
     TransientAIProviderError,
+    _RequestPacer,
     build_llm_provider,
+    post_json_with_pacing_and_backoff,
 )
 from app.ai_extraction.runner import AIWorkerRunner
 from app.ai_extraction.schemas import (
@@ -631,3 +633,46 @@ def test_fastapi_ai_internal_endpoint_auth() -> None:
     )
     assert ok_res.status_code == 200
     assert ok_res.json()["processed"] == 0
+
+
+def test_llm_pacer_and_429_backoff_recovery() -> None:
+    import httpx
+
+    sleep_calls: list[float] = []
+    clock = [10.0]
+
+    def fake_sleep(seconds: float) -> None:
+        sleep_calls.append(seconds)
+        clock[0] += seconds
+
+    pacer = _RequestPacer()
+    pacer.wait_for_slot(4.0, sleep_fn=fake_sleep, monotonic_fn=lambda: clock[0])
+    pacer.wait_for_slot(4.0, sleep_fn=fake_sleep, monotonic_fn=lambda: clock[0])
+    assert sleep_calls == [4.0]
+
+    backoff_sleeps: list[float] = []
+    attempts = {"count": 0}
+
+    def fake_post(url: str, *, headers: dict, json: dict, timeout: int) -> httpx.Response:
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            return httpx.Response(429, headers={"Retry-After": "7"}, json={"error": "rate limit"})
+        if attempts["count"] == 2:
+            return httpx.Response(503, json={"error": "overloaded"})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
+
+    res = post_json_with_pacing_and_backoff(
+        provider_label="Gemini API",
+        url="https://example.invalid/generate",
+        headers={"Content-Type": "application/json"},
+        payload={"test": True},
+        timeout_seconds=30,
+        min_interval_seconds=0.0,
+        max_retries=3,
+        base_backoff_seconds=5.0,
+        sleep_fn=lambda s: backoff_sleeps.append(s),
+        post_fn=fake_post,
+    )
+    assert attempts["count"] == 3
+    assert backoff_sleeps == [7.0, 10.0]
+    assert "candidates" in res

@@ -1,3 +1,4 @@
+import gc
 import hashlib
 import logging
 from pathlib import Path
@@ -256,3 +257,5 @@ def process_claimed_job(
             duration_ms=duration_ms,
             error=str(exc),
         )
+    finally:
+        gc.collect()

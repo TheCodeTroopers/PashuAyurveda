@@ -12,6 +12,7 @@ export interface AIJobQueueStorePort {
   findLatestSucceededIngestionJobId(documentId: string): Promise<string | null>;
   countDocumentSegments(documentId: string): Promise<number>;
   findActiveAIJobForDocument(documentId: string): Promise<AIExtractionJob | null>;
+  hasSucceededAIJobForDocument?(documentId: string): Promise<boolean>;
   countAIJobsForDocument(documentId: string): Promise<number>;
   insertQueuedAIJob(row: {
     source_document_id: string;
@@ -157,4 +158,77 @@ export async function queueAIExtractionJob(params: {
   });
 
   return { ok: true, job: inserted.job };
+}
+
+export interface BatchQueueAIExtractionResult {
+  queuedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  queuedIds: string[];
+  skippedIds: string[];
+  errors: Array<{ documentId: string; code: string; error: string }>;
+}
+
+const SKIPPABLE_AI_BATCH_CODES = new Set([
+  "DOCUMENT_NOT_EXTRACTED",
+  "AI_JOB_ALREADY_ACTIVE",
+  "MISSING_SOURCE_INGESTION_JOB",
+  "NO_DOCUMENT_SEGMENTS",
+]);
+
+/**
+ * Queues Stage 5A AI extraction jobs sequentially across eligible documents,
+ * skipping active or already-succeeded documents to protect free-tier LLM quota.
+ */
+export async function queueBatchAIExtractionJobs(params: {
+  documentIds: string[];
+  actorId: string;
+  actorEmail: string;
+  store: AIJobQueueStorePort;
+  skipAlreadySucceeded?: boolean;
+}): Promise<BatchQueueAIExtractionResult> {
+  const uniqueIds = Array.from(
+    new Set(params.documentIds.map((id) => id.trim()).filter(Boolean))
+  );
+  const skipSucceeded = params.skipAlreadySucceeded ?? true;
+
+  const queuedIds: string[] = [];
+  const skippedIds: string[] = [];
+  const errors: Array<{ documentId: string; code: string; error: string }> =
+    [];
+
+  for (const documentId of uniqueIds) {
+    if (skipSucceeded && params.store.hasSucceededAIJobForDocument) {
+      const alreadyDone =
+        await params.store.hasSucceededAIJobForDocument(documentId);
+      if (alreadyDone) {
+        skippedIds.push(documentId);
+        continue;
+      }
+    }
+
+    const res = await queueAIExtractionJob({
+      documentId,
+      actorId: params.actorId,
+      actorEmail: params.actorEmail,
+      store: params.store,
+    });
+
+    if (res.ok) {
+      queuedIds.push(documentId);
+    } else if (SKIPPABLE_AI_BATCH_CODES.has(res.code)) {
+      skippedIds.push(documentId);
+    } else {
+      errors.push({ documentId, code: res.code, error: res.error });
+    }
+  }
+
+  return {
+    queuedCount: queuedIds.length,
+    skippedCount: skippedIds.length,
+    failedCount: errors.length,
+    queuedIds,
+    skippedIds,
+    errors,
+  };
 }

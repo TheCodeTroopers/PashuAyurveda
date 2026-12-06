@@ -266,6 +266,7 @@ export interface IngestionJob {
 
 export interface SourceDocumentWithJob extends SourceDocument {
   latest_job?: IngestionJob | null;
+  latest_ai_job?: AIExtractionJob | null;
   segment_count?: number;
 }
 

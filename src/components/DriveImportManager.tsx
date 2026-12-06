@@ -216,6 +216,7 @@ export function DriveImportManager({
   const [processingDocId, setProcessingDocId] = useState<string | null>(null);
   const [processingAll, setProcessingAll] = useState(false);
   const [aiExtractingDocId, setAiExtractingDocId] = useState<string | null>(null);
+  const [aiExtractingAll, setAiExtractingAll] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
 
   // Segments inspection modal
@@ -699,7 +700,9 @@ export function DriveImportManager({
           doc.processing_status === "queued" ||
           doc.processing_status === "processing" ||
           doc.latest_job?.status === "queued" ||
-          doc.latest_job?.status === "running"
+          doc.latest_job?.status === "running" ||
+          doc.latest_ai_job?.status === "queued" ||
+          doc.latest_ai_job?.status === "running"
       ),
     [importedDocs]
   );
@@ -833,10 +836,73 @@ export function DriveImportManager({
         `Queued AI extraction job for "${filename}". View progress in AI Extraction Results.`,
         "success"
       );
+      await refreshImportedDocs();
     } catch {
       showToast("Network error while queueing AI extraction job.", "error");
     } finally {
       setAiExtractingDocId(null);
+    }
+  };
+
+  const aiExtractableDocs = useMemo(
+    () =>
+      importedDocs.filter(
+        (doc) =>
+          doc.processing_status === "extracted" &&
+          (doc.segment_count ?? 0) > 0 &&
+          doc.latest_ai_job?.status !== "queued" &&
+          doc.latest_ai_job?.status !== "running" &&
+          doc.latest_ai_job?.status !== "succeeded"
+      ),
+    [importedDocs]
+  );
+
+  const handleQueueAIExtractAll = async () => {
+    if (!canUseLiveApi || aiExtractableDocs.length === 0) return;
+    setAiExtractingAll(true);
+    try {
+      const res = await fetch("/api/drive/documents/ai-extract-all", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          documentIds: aiExtractableDocs.map((doc) => doc.id),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(
+          data.error ?? "Failed to queue batch AI extraction.",
+          "error"
+        );
+        await refreshImportedDocs();
+        return;
+      }
+
+      const queuedCount = Number(data.queuedCount ?? 0);
+      const failedCount = Number(data.failedCount ?? 0);
+      if (queuedCount > 0) {
+        showToast(
+          `Queued AI extraction for ${queuedCount} document(s)${
+            failedCount > 0 ? ` (${failedCount} failed)` : ""
+          }. Worker will run them one at a time.`,
+          "success"
+        );
+      } else if (failedCount > 0) {
+        showToast(
+          `Unable to queue AI extraction for ${failedCount} document(s).`,
+          "error"
+        );
+      } else {
+        showToast(
+          "All extracted documents already have queued or completed AI jobs.",
+          "info"
+        );
+      }
+      await refreshImportedDocs();
+    } catch {
+      showToast("Network error while queueing batch AI extraction.", "error");
+    } finally {
+      setAiExtractingAll(false);
     }
   };
 
@@ -1448,6 +1514,24 @@ export function DriveImportManager({
               </button>
               <button
                 type="button"
+                disabled={aiExtractingAll || aiExtractableDocs.length === 0}
+                onClick={handleQueueAIExtractAll}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--sage-deep)]/40 bg-[#EFF2E6] text-[#44502A] px-3.5 py-1.5 text-xs font-medium hover:opacity-90 disabled:opacity-45"
+                title="Queue sequential AI extraction for extracted documents that have not yet run"
+              >
+                {aiExtractingAll ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {aiExtractingAll
+                    ? "Queueing AI..."
+                    : `AI Extract All (${aiExtractableDocs.length})`}
+                </span>
+              </button>
+              <button
+                type="button"
                 disabled={docsLoading}
                 onClick={refreshImportedDocs}
                 className="text-xs text-[var(--ink-soft)] hover:text-[var(--ink)] underline"
@@ -1553,6 +1637,27 @@ export function DriveImportManager({
                               retry {job.retry_count}/{job.max_retries ?? 3}
                             </span>
                           )}
+                          {doc.latest_ai_job && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                doc.latest_ai_job.status === "succeeded"
+                                  ? "border-[#6E7A4C]/45 bg-[#EFF2E6] text-[#44502A]"
+                                  : doc.latest_ai_job.status === "failed"
+                                    ? "border-[#A2503C]/45 bg-[#FBEFE8] text-[#843826]"
+                                    : "border-[#BE7A2B]/45 bg-[#FBF2E4] text-[#8C5416]"
+                              }`}
+                            >
+                              <Sparkles className="w-2.5 h-2.5" />
+                              <span>
+                                AI:{" "}
+                                {doc.latest_ai_job.status === "running"
+                                  ? `${doc.latest_ai_job.progress}%`
+                                  : doc.latest_ai_job.status === "succeeded"
+                                    ? `${doc.latest_ai_job.proposals_created} proposals`
+                                    : doc.latest_ai_job.status}
+                              </span>
+                            </span>
+                          )}
                         </div>
 
                         {isQueuedOrRunning && job && (
@@ -1644,7 +1749,12 @@ export function DriveImportManager({
                                   <>
                                     <button
                                       type="button"
-                                      disabled={aiExtractingDocId === doc.id}
+                                      disabled={
+                                        aiExtractingDocId === doc.id ||
+                                        aiExtractingAll ||
+                                        doc.latest_ai_job?.status === "queued" ||
+                                        doc.latest_ai_job?.status === "running"
+                                      }
                                       onClick={() =>
                                         handleQueueAIExtract(doc.id, doc.filename)
                                       }

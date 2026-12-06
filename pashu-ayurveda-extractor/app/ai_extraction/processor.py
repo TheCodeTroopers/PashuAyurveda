@@ -140,6 +140,15 @@ def process_claimed_ai_job(
             )
 
             raw_text, usage = active_provider.extract_batch_raw(req)
+            repo.heartbeat(
+                job.job_id,
+                worker_id,
+                "validating",
+                min(90, progress + 5),
+                lease_secs,
+                completed_batches=batch_idx,
+                total_batches=total_batches,
+            )
             if usage:
                 aggregate_stats["usage_batches"].append(usage)
 

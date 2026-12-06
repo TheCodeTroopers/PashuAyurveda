@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   queueAIExtractionJob,
+  queueBatchAIExtractionJobs,
   type AIJobQueueSourceDoc,
   type AIJobQueueStorePort,
 } from "../src/lib/ingestion/ai-job-service";
@@ -11,6 +12,7 @@ function makeFakeAIQueueStore(opts: {
   docs: AIJobQueueSourceDoc[];
   succeededIngestionJobByDoc?: Record<string, string>;
   segmentCountByDoc?: Record<string, number>;
+  succeededAIJobDocs?: string[];
 }) {
   const docs = new Map(opts.docs.map((d) => [d.id, d]));
   const jobs: AIExtractionJob[] = [];
@@ -33,6 +35,14 @@ function makeFakeAIQueueStore(opts: {
             j.source_document_id === documentId &&
             (j.status === "queued" || j.status === "running")
         ) ?? null
+      );
+    },
+    async hasSucceededAIJobForDocument(documentId) {
+      return (
+        Boolean(opts.succeededAIJobDocs?.includes(documentId)) ||
+        jobs.some(
+          (j) => j.source_document_id === documentId && j.status === "succeeded"
+        )
       );
     },
     async countAIJobsForDocument(documentId) {
@@ -146,4 +156,59 @@ test("Stage 5A: queues AI extraction only for extracted docs with segments and b
 test("Stage 5A: enforces admin-only initiating permission", () => {
   assert.equal(canManageUsers("admin"), true);
   assert.equal(canManageUsers("user"), false);
+});
+
+test("Stage 5A: queueBatchAIExtractionJobs queues extracted docs and skips already-succeeded or pending docs", async () => {
+  const { store, jobs } = makeFakeAIQueueStore({
+    docs: [
+      {
+        id: "doc-ext-1",
+        filename: "Herbs1.docx",
+        checksum: "c1",
+        processing_status: "extracted",
+      },
+      {
+        id: "doc-done-2",
+        filename: "AlreadyDone.docx",
+        checksum: "c2",
+        processing_status: "extracted",
+      },
+      {
+        id: "doc-pending-3",
+        filename: "Pending.docx",
+        checksum: "c3",
+        processing_status: "pending",
+      },
+    ],
+    succeededIngestionJobByDoc: {
+      "doc-ext-1": "ing-1",
+      "doc-done-2": "ing-2",
+    },
+    segmentCountByDoc: {
+      "doc-ext-1": 14,
+      "doc-done-2": 9,
+    },
+    succeededAIJobDocs: ["doc-done-2"],
+  });
+
+  const batchRes = await queueBatchAIExtractionJobs({
+    documentIds: [
+      "doc-ext-1",
+      "doc-done-2",
+      "doc-pending-3",
+      "doc-missing-4",
+      "doc-ext-1",
+    ],
+    actorId: "admin-1",
+    actorEmail: "admin@pashu.org",
+    store,
+  });
+
+  assert.equal(batchRes.queuedCount, 1);
+  assert.deepEqual(batchRes.queuedIds, ["doc-ext-1"]);
+  assert.equal(batchRes.skippedCount, 2);
+  assert.deepEqual(batchRes.skippedIds, ["doc-done-2", "doc-pending-3"]);
+  assert.equal(batchRes.failedCount, 1);
+  assert.equal(batchRes.errors[0]?.code, "DOCUMENT_NOT_FOUND");
+  assert.equal(jobs.length, 1);
 });
