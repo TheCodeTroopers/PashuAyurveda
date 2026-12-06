@@ -2,10 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import {
+  DOCX_MIME_TYPE,
   DriveClientError,
+  GOOGLE_DOC_MIME_TYPE,
   GoogleDriveClient,
   extractDriveIdFromInput,
+  isGoogleDocMimeType,
   isSupportedDriveMimeType,
+  normalizeImportedFilename,
   validateFilenameExtension,
 } from "../src/lib/drive/client";
 import { decryptTokenSecret, encryptTokenSecret } from "../src/lib/drive/crypto";
@@ -101,10 +105,23 @@ function makeMockStore(overrides?: Partial<StorageInsertPort>) {
 
 function makeDriveFetchMock(
   items: Record<string, DriveItem>,
-  binaries: Record<string, Buffer>
+  binaries: Record<string, Buffer>,
+  requestedUrls?: string[]
 ) {
   const mockFetch: typeof fetch = async (input) => {
     const url = typeof input === "string" ? input : input.toString();
+    requestedUrls?.push(url);
+
+    if (url.includes("/export?")) {
+      const match = url.match(/\/files\/([^/]+)\/export/);
+      const id = match ? decodeURIComponent(match[1]) : "";
+      const buf = binaries[id];
+      if (!buf) return new Response("Not Found", { status: 404 });
+      return new Response(new Uint8Array(buf), {
+        status: 200,
+        headers: { "Content-Length": String(buf.length) },
+      });
+    }
 
     if (url.includes("alt=media")) {
       const match = url.match(/\/files\/([^?]+)/);
@@ -275,10 +292,10 @@ test("3 & 4. PDF and DOCX import succeed with SHA-256 checksum, private storage 
 test("5. Rejects unsupported MIME types, extension mismatches, bad magic bytes, and oversized files", async () => {
   const drive = makeDriveFetchMock(
     {
-      gdocFile1234: {
-        id: "gdocFile1234",
-        name: "Draft_Notes",
-        mimeType: "application/vnd.google-apps.document",
+      gsheetFile12: {
+        id: "gsheetFile12",
+        name: "Budget_Sheet",
+        mimeType: "application/vnd.google-apps.spreadsheet",
         size: 100,
         modifiedTime: "",
         webViewLink: "",
@@ -323,7 +340,7 @@ test("5. Rejects unsupported MIME types, extension mismatches, bad magic bytes, 
 
   const { store, storageObjects } = makeMockStore();
   const res = await importDriveDocumentsBatch({
-    fileIds: ["gdocFile1234", "fakePdfFile1", "hugePdfFile1"],
+    fileIds: ["gsheetFile12", "fakePdfFile1", "hugePdfFile1"],
     actorId: "admin-1",
     actorEmail: "admin@pashu.org",
     drive,
@@ -531,4 +548,90 @@ test("10 & 11. RBAC guards, rate limiting, provenance normalization, and existin
     "<p>Safe</p>"
   );
   assert.equal(SEED_ENTRIES.length, 9);
+});
+
+test("12. Native Google Docs list, export as DOCX, and import with normalized .docx metadata", async () => {
+  assert.equal(isSupportedDriveMimeType(GOOGLE_DOC_MIME_TYPE), true);
+  assert.equal(isGoogleDocMimeType(GOOGLE_DOC_MIME_TYPE), true);
+  assert.equal(
+    normalizeImportedFilename("1. Introduction to Ayurveda", GOOGLE_DOC_MIME_TYPE),
+    "1. Introduction to Ayurveda.docx"
+  );
+  assert.equal(
+    normalizeImportedFilename("AlreadyNamed.DOCX", GOOGLE_DOC_MIME_TYPE),
+    "AlreadyNamed.DOCX"
+  );
+
+  const requestedUrls: string[] = [];
+  const items: Record<string, DriveItem> = {
+    [TEST_ROOT_FOLDER]: {
+      id: TEST_ROOT_FOLDER,
+      name: "study material new",
+      mimeType: "application/vnd.google-apps.folder",
+      parents: [],
+      size: 0,
+      modifiedTime: "2026-12-06T00:00:00Z",
+      webViewLink: "https://drive.google.com/drive/folders/root",
+      trashed: false,
+    },
+    gdocIntro1234: {
+      id: "gdocIntro1234",
+      name: "1. Introduction to Ayurveda",
+      mimeType: GOOGLE_DOC_MIME_TYPE,
+      parents: [TEST_ROOT_FOLDER],
+      size: 0,
+      modifiedTime: "2026-12-06T00:00:00Z",
+      webViewLink: "https://docs.google.com/document/d/gdocIntro1234/edit",
+      trashed: false,
+    },
+  };
+
+  const drive = makeDriveFetchMock(
+    items,
+    { gdocIntro1234: DOCX_BYTES },
+    requestedUrls
+  );
+
+  const listed = await drive.listFolderContents({ folderId: TEST_ROOT_FOLDER });
+  assert.equal(listed.rawFiles.length, 1);
+  assert.equal(listed.rawFiles[0].mimeType, GOOGLE_DOC_MIME_TYPE);
+
+  const listUrl = requestedUrls.find((u) => u.includes("/files?"));
+  assert.ok(listUrl?.includes(encodeURIComponent(GOOGLE_DOC_MIME_TYPE)));
+  assert.ok(listUrl?.includes("pageSize=100"));
+
+  const recordedInserts: Array<{ filename: string; mime_type: SourceMimeType }> = [];
+  const mock = makeMockStore({
+    async insertSourceDocument(row) {
+      recordedInserts.push({
+        filename: row.filename,
+        mime_type: row.mime_type,
+      });
+      const id = crypto.randomUUID();
+      return { id };
+    },
+  });
+
+  const imported = await importSingleDriveDocument({
+    driveFileId: "gdocIntro1234",
+    actorId: "admin-1",
+    actorEmail: "admin@pashu.org",
+    drive,
+    store: mock.store,
+  });
+
+  assert.equal(imported.outcome, "imported");
+  assert.equal(imported.filename, "1. Introduction to Ayurveda.docx");
+  assert.equal(recordedInserts.length, 1);
+  assert.deepEqual(recordedInserts[0], {
+    filename: "1. Introduction to Ayurveda.docx",
+    mime_type: DOCX_MIME_TYPE,
+  });
+  assert.ok(
+    requestedUrls.some(
+      (u) =>
+        u.includes("/files/gdocIntro1234/export?") &&
+        u.includes(encodeURIComponent(DOCX_MIME_TYPE))
+    )
+  );
 });

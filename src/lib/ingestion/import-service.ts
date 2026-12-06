@@ -1,8 +1,11 @@
 import crypto from "node:crypto";
 import {
+  DOCX_MIME_TYPE,
   DriveClientError,
+  isGoogleDocMimeType,
   isSupportedDriveMimeType,
   isValidDriveId,
+  normalizeImportedFilename,
   validateFilenameExtension,
 } from "../drive/client";
 import type { DocumentImportResult, DriveItem } from "../drive/types";
@@ -56,7 +59,11 @@ export interface StorageInsertPort {
 export interface DriveFetchPort {
   getMaxFileSizeBytes(): number;
   assertInsideConfiguredFolder(itemId: string): Promise<DriveItem>;
-  downloadFileBuffer(fileId: string, maxBytes?: number): Promise<Buffer>;
+  downloadFileBuffer(
+    fileId: string,
+    maxBytes?: number,
+    sourceMimeType?: string
+  ): Promise<Buffer>;
 }
 
 export function sanitizeStorageFilename(filename: string): string {
@@ -140,14 +147,20 @@ export async function importSingleDriveDocument(params: {
       driveFileId,
       filename: meta.name,
       outcome: "rejected",
-      message: `Unsupported MIME type (${meta.mimeType}). Only PDF and DOCX files are accepted.`,
+      message: `Unsupported MIME type (${meta.mimeType}). Only PDF, DOCX, and Google Docs files are accepted.`,
     };
   }
 
-  if (!validateFilenameExtension(meta.name, meta.mimeType)) {
+  const isGoogleDoc = isGoogleDocMimeType(meta.mimeType);
+  const targetMimeType: SourceMimeType = isGoogleDoc
+    ? DOCX_MIME_TYPE
+    : (meta.mimeType as SourceMimeType);
+  const normalizedFilename = normalizeImportedFilename(meta.name, meta.mimeType);
+
+  if (!isGoogleDoc && !validateFilenameExtension(meta.name, targetMimeType)) {
     return {
       driveFileId,
-      filename: meta.name,
+      filename: normalizedFilename,
       outcome: "rejected",
       message: `Filename extension does not match declared MIME type (${meta.mimeType}).`,
     };
@@ -157,7 +170,7 @@ export async function importSingleDriveDocument(params: {
   if (meta.size > maxBytes) {
     return {
       driveFileId,
-      filename: meta.name,
+      filename: normalizedFilename,
       outcome: "rejected",
       message: `File size (${(meta.size / (1024 * 1024)).toFixed(1)} MB) exceeds the configured ${Math.round(maxBytes / (1024 * 1024))} MB limit.`,
     };
@@ -169,7 +182,7 @@ export async function importSingleDriveDocument(params: {
     if (existingByDriveId.processing_status === "archived") {
       return {
         driveFileId,
-        filename: meta.name,
+        filename: normalizedFilename,
         outcome: "archived_exists",
         sourceDocumentId: existingByDriveId.id,
         checksum: existingByDriveId.checksum,
@@ -178,7 +191,7 @@ export async function importSingleDriveDocument(params: {
     }
     return {
       driveFileId,
-      filename: meta.name,
+      filename: normalizedFilename,
       outcome: "duplicate_drive_id",
       sourceDocumentId: existingByDriveId.id,
       checksum: existingByDriveId.checksum,
@@ -188,13 +201,13 @@ export async function importSingleDriveDocument(params: {
 
   let buffer: Buffer;
   try {
-    buffer = await drive.downloadFileBuffer(driveFileId, maxBytes);
+    buffer = await drive.downloadFileBuffer(driveFileId, maxBytes, meta.mimeType);
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Download from Google Drive failed.";
     return {
       driveFileId,
-      filename: meta.name,
+      filename: normalizedFilename,
       outcome:
         err instanceof DriveClientError && err.code === "FILE_TOO_LARGE"
           ? "rejected"
@@ -206,18 +219,18 @@ export async function importSingleDriveDocument(params: {
   if (buffer.length === 0) {
     return {
       driveFileId,
-      filename: meta.name,
+      filename: normalizedFilename,
       outcome: "rejected",
       message: "Downloaded document is empty (0 bytes).",
     };
   }
 
-  if (!verifyBinaryMagicBytes(buffer, meta.mimeType)) {
+  if (!verifyBinaryMagicBytes(buffer, targetMimeType)) {
     return {
       driveFileId,
-      filename: meta.name,
+      filename: normalizedFilename,
       outcome: "rejected",
-      message: `File signature bytes do not match declared format (${meta.mimeType}).`,
+      message: `File signature bytes do not match declared format (${targetMimeType}).`,
     };
   }
 
@@ -228,7 +241,7 @@ export async function importSingleDriveDocument(params: {
   if (existingByChecksum) {
     return {
       driveFileId,
-      filename: meta.name,
+      filename: normalizedFilename,
       outcome: "duplicate_checksum",
       sourceDocumentId: existingByChecksum.id,
       checksum,
@@ -239,11 +252,14 @@ export async function importSingleDriveDocument(params: {
 
   const previouslyArchivedMatch = await store.hasArchivedChecksum(checksum);
 
-  const storagePath = buildCollisionResistantStoragePath(driveFileId, meta.name);
+  const storagePath = buildCollisionResistantStoragePath(
+    driveFileId,
+    normalizedFilename
+  );
   const uploadRes = await store.uploadBinary({
     path: storagePath,
     buffer,
-    contentType: meta.mimeType,
+    contentType: targetMimeType,
   });
 
   if (uploadRes.error) {
@@ -252,11 +268,15 @@ export async function importSingleDriveDocument(params: {
       actorEmail,
       action: "source_document.import_failed",
       targetId: driveFileId,
-      details: { filename: meta.name, stage: "storage_upload", error: uploadRes.error },
+      details: {
+        filename: normalizedFilename,
+        stage: "storage_upload",
+        error: uploadRes.error,
+      },
     });
     return {
       driveFileId,
-      filename: meta.name,
+      filename: normalizedFilename,
       outcome: "failed",
       checksum,
       fileSize: buffer.length,
@@ -265,10 +285,10 @@ export async function importSingleDriveDocument(params: {
   }
 
   const insertRes = await store.insertSourceDocument({
-    filename: meta.name,
+    filename: normalizedFilename,
     drive_file_id: driveFileId,
     drive_web_view_link: meta.webViewLink,
-    mime_type: meta.mimeType,
+    mime_type: targetMimeType,
     file_size: buffer.length,
     checksum,
     storage_path: storagePath,
@@ -286,7 +306,7 @@ export async function importSingleDriveDocument(params: {
       if (winnerByDrive) {
         return {
           driveFileId,
-          filename: meta.name,
+          filename: normalizedFilename,
           outcome:
             winnerByDrive.processing_status === "archived"
               ? "archived_exists"
@@ -299,7 +319,7 @@ export async function importSingleDriveDocument(params: {
       const winnerByChecksum = await store.findActiveByChecksum(checksum);
       return {
         driveFileId,
-        filename: meta.name,
+        filename: normalizedFilename,
         outcome: "duplicate_checksum",
         sourceDocumentId: winnerByChecksum?.id,
         checksum,
@@ -313,7 +333,7 @@ export async function importSingleDriveDocument(params: {
       action: "source_document.import_failed",
       targetId: driveFileId,
       details: {
-        filename: meta.name,
+        filename: normalizedFilename,
         stage: "database_insert",
         error: insertRes.errorMessage ?? "Insert failed",
       },
@@ -321,7 +341,7 @@ export async function importSingleDriveDocument(params: {
 
     return {
       driveFileId,
-      filename: meta.name,
+      filename: normalizedFilename,
       outcome: "failed",
       checksum,
       fileSize: buffer.length,
@@ -335,9 +355,10 @@ export async function importSingleDriveDocument(params: {
     action: "source_document.import",
     targetId: insertRes.id,
     details: {
-      filename: meta.name,
+      filename: normalizedFilename,
       drive_file_id: driveFileId,
-      mime_type: meta.mimeType,
+      mime_type: targetMimeType,
+      source_mime_type: meta.mimeType,
       file_size: buffer.length,
       checksum,
       storage_path: storagePath,
@@ -347,7 +368,7 @@ export async function importSingleDriveDocument(params: {
 
   return {
     driveFileId,
-    filename: meta.name,
+    filename: normalizedFilename,
     outcome: "imported",
     sourceDocumentId: insertRes.id,
     storagePath,

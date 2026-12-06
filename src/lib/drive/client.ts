@@ -8,6 +8,9 @@ import type { SourceMimeType } from "../types";
 
 const DRIVE_API_BASE = "https://www.googleapis.com/drive/v3";
 const FOLDER_MIME_TYPE = "application/vnd.google-apps.folder";
+export const GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document";
+export const DOCX_MIME_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const DRIVE_ID_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
 
 export class DriveClientError extends Error {
@@ -45,11 +48,28 @@ export function extractDriveIdFromInput(input: string): string | null {
 
 export function isSupportedDriveMimeType(
   mimeType: string
-): mimeType is SourceMimeType {
-  return Object.prototype.hasOwnProperty.call(
-    SUPPORTED_DRIVE_MIME_TYPES,
-    mimeType
+): mimeType is SourceMimeType | typeof GOOGLE_DOC_MIME_TYPE {
+  return (
+    mimeType === GOOGLE_DOC_MIME_TYPE ||
+    Object.prototype.hasOwnProperty.call(SUPPORTED_DRIVE_MIME_TYPES, mimeType)
   );
+}
+
+export function isGoogleDocMimeType(mimeType: string): boolean {
+  return mimeType === GOOGLE_DOC_MIME_TYPE;
+}
+
+export function normalizeImportedFilename(
+  filename: string,
+  mimeType: string
+): string {
+  const trimmed = filename.trim() || "document";
+  if (mimeType === GOOGLE_DOC_MIME_TYPE) {
+    return trimmed.toLowerCase().endsWith(".docx")
+      ? trimmed
+      : `${trimmed}.docx`;
+  }
+  return trimmed;
 }
 
 export function validateFilenameExtension(
@@ -340,11 +360,11 @@ export class GoogleDriveClient {
       );
     }
 
-    const safePageSize = Math.min(Math.max(params?.pageSize ?? 25, 1), 100);
+    const safePageSize = Math.min(Math.max(params?.pageSize ?? 100, 1), 100);
     const q = [
       `'${targetFolderId}' in parents`,
       "trashed = false",
-      `(mimeType = '${FOLDER_MIME_TYPE}' or mimeType = 'application/pdf' or mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')`,
+      `(mimeType = '${FOLDER_MIME_TYPE}' or mimeType = 'application/pdf' or mimeType = '${DOCX_MIME_TYPE}' or mimeType = '${GOOGLE_DOC_MIME_TYPE}')`,
     ].join(" and ");
 
     const queryParams = new URLSearchParams({
@@ -412,18 +432,27 @@ export class GoogleDriveClient {
 
   public async downloadFileBuffer(
     fileId: string,
-    maxBytes = this.maxFileSizeBytes
+    maxBytes = this.maxFileSizeBytes,
+    sourceMimeType?: string
   ): Promise<Buffer> {
-    const res = await this.fetchImpl(
-      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
-      {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${this.accessToken}`,
-        },
-        cache: "no-store",
-      }
-    );
+    const endpoint =
+      sourceMimeType === GOOGLE_DOC_MIME_TYPE
+        ? `${DRIVE_API_BASE}/files/${encodeURIComponent(
+            fileId
+          )}/export?mimeType=${encodeURIComponent(
+            DOCX_MIME_TYPE
+          )}&supportsAllDrives=true`
+        : `${DRIVE_API_BASE}/files/${encodeURIComponent(
+            fileId
+          )}?alt=media&supportsAllDrives=true`;
+
+    const res = await this.fetchImpl(endpoint, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+      },
+      cache: "no-store",
+    });
 
     if (res.status === 404 || res.status === 410) {
       throw new DriveClientError(

@@ -1059,7 +1059,9 @@ export function DriveImportManager({
                           </span>
                         </td>
                         <td className="py-3 pr-4 whitespace-nowrap text-xs text-[var(--ink-soft)]">
-                          {formatBytes(file.size)}
+                          {file.formatLabel === "Google Doc" && file.size <= 0
+                            ? "Export as DOCX"
+                            : formatBytes(file.size)}
                         </td>
                         <td className="py-3 pr-4 whitespace-nowrap text-xs text-[var(--ink-soft)]">
                           {file.modifiedTime

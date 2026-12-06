@@ -36,7 +36,7 @@ export interface DriveBrowseFile {
   id: string;
   name: string;
   mimeType: SourceMimeType;
-  formatLabel: "PDF" | "DOCX";
+  formatLabel: "PDF" | "DOCX" | "Google Doc";
   size: number;
   modifiedTime: string;
   webViewLink: string;

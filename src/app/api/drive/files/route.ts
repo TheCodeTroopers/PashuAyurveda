@@ -2,9 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdminApiContext } from "@/lib/supabase/api-auth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
+  DOCX_MIME_TYPE,
   DriveClientError,
+  isGoogleDocMimeType,
   isSupportedDriveMimeType,
   isValidDriveId,
+  normalizeImportedFilename,
 } from "@/lib/drive/client";
 import { getAdminDriveClientFromDb } from "@/lib/drive/oauth";
 import {
@@ -38,8 +41,8 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const folderIdParam = searchParams.get("folderId")?.trim() || undefined;
   const pageToken = searchParams.get("pageToken")?.trim() || undefined;
-  const pageSizeRaw = Number(searchParams.get("pageSize") ?? "25");
-  const pageSize = Number.isFinite(pageSizeRaw) ? pageSizeRaw : 25;
+  const pageSizeRaw = Number(searchParams.get("pageSize") ?? "100");
+  const pageSize = Number.isFinite(pageSizeRaw) ? pageSizeRaw : 100;
 
   if (folderIdParam && !isValidDriveId(folderIdParam)) {
     return NextResponse.json(
@@ -102,14 +105,21 @@ export async function GET(request: NextRequest) {
     }
 
     const files: DriveBrowseFile[] = listed.rawFiles
-      .filter((f) => isSupportedDriveMimeType(f.mimeType))
+      .filter(
+        (f) => isSupportedDriveMimeType(f.mimeType) || isGoogleDocMimeType(f.mimeType)
+      )
       .map((f) => {
-        const mime = f.mimeType as keyof typeof SUPPORTED_DRIVE_MIME_TYPES;
+        const isGDoc = isGoogleDocMimeType(f.mimeType);
+        const mime = isGDoc
+          ? DOCX_MIME_TYPE
+          : (f.mimeType as keyof typeof SUPPORTED_DRIVE_MIME_TYPES);
         return {
           id: f.id,
-          name: f.name,
+          name: isGDoc ? normalizeImportedFilename(f.name, f.mimeType) : f.name,
           mimeType: mime,
-          formatLabel: SUPPORTED_DRIVE_MIME_TYPES[mime].label,
+          formatLabel: isGDoc
+            ? "Google Doc"
+            : SUPPORTED_DRIVE_MIME_TYPES[mime].label,
           size: f.size,
           modifiedTime: f.modifiedTime,
           webViewLink: f.webViewLink,
