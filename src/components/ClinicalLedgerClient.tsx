@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useTransition } from "react";
+import React, { useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -12,6 +12,8 @@ import {
   Sprout,
   Filter,
   Sparkles,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import {
   AuthSessionState,
@@ -51,6 +53,9 @@ export function ClinicalLedgerClient({
   const [category, setCategory] = useState<"All" | EntryCategory>("All");
   const [dosha, setDosha] = useState<string>("All");
   const [query, setQuery] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const ledgerListRef = useRef<HTMLElement | null>(null);
   const [localBookmarks, setLocalBookmarks] = useState<string[]>(bookmarkedIds);
   const [isPending, startTransition] = useTransition();
   const { showToast } = useToast();
@@ -76,6 +81,35 @@ export function ClinicalLedgerClient({
       );
     });
   }, [entries, category, dosha, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const paginatedEntries = useMemo(
+    () =>
+      filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize]
+  );
+
+  const pageNumbers = useMemo(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages: Array<number | "ellipsis"> = [1];
+    const start = Math.max(2, safePage - 1);
+    const end = Math.min(totalPages - 1, safePage + 1);
+    if (start > 2) pages.push("ellipsis");
+    for (let p = start; p <= end; p += 1) pages.push(p);
+    if (end < totalPages - 1) pages.push("ellipsis");
+    pages.push(totalPages);
+    return pages;
+  }, [safePage, totalPages]);
+
+  const goToPage = (page: number) => {
+    const next = Math.max(1, Math.min(totalPages, page));
+    setCurrentPage(next);
+    ledgerListRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const handleBookmark = (e: React.MouseEvent, entry: ClinicalEntry) => {
     e.preventDefault();
@@ -187,7 +221,10 @@ export function ClinicalLedgerClient({
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCategory(cat)}
+                  onClick={() => {
+                    setCategory(cat);
+                    setCurrentPage(1);
+                  }}
                   className={`inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
                     active
                       ? "bg-[var(--ink)] text-[var(--paper-raised)]"
@@ -214,7 +251,10 @@ export function ClinicalLedgerClient({
             <input
               type="text"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setCurrentPage(1);
+              }}
               placeholder="Filter by symptom, herb, Sanskrit..."
               className="w-full rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] pl-9 pr-4 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-soft)]/70 focus:border-[var(--sage)] focus:outline-none"
             />
@@ -233,7 +273,10 @@ export function ClinicalLedgerClient({
               <button
                 key={d}
                 type="button"
-                onClick={() => setDosha(d)}
+                onClick={() => {
+                  setDosha(d);
+                  setCurrentPage(1);
+                }}
                 className={`rounded-full px-2.5 py-1 text-xs font-medium border transition-colors ${
                   active
                     ? "border-[var(--ochre)] bg-[#FBF2E4] text-[#8C5416]"
@@ -248,7 +291,7 @@ export function ClinicalLedgerClient({
       </section>
 
       {/* Ledger List */}
-      <section className="space-y-3">
+      <section ref={ledgerListRef} className="space-y-4">
         {filtered.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--line-strong)] bg-[var(--paper-raised)]/60 py-14 px-6 text-center">
             <p className="text-sm text-[var(--ink-soft)] italic">
@@ -260,6 +303,7 @@ export function ClinicalLedgerClient({
                 setCategory("All");
                 setDosha("All");
                 setQuery("");
+                setCurrentPage(1);
               }}
               className="mt-3 rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] px-4 py-1.5 text-xs font-medium hover:bg-[var(--paper-subtle)]"
             >
@@ -267,8 +311,9 @@ export function ClinicalLedgerClient({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3">
-            {filtered.map((entry) => {
+          <>
+            <div className="grid grid-cols-1 gap-3">
+              {paginatedEntries.map((entry) => {
               const isBookmarked = localBookmarks.includes(entry.id);
               const editable = canEditEntry(session.role, entry);
 
@@ -358,7 +403,87 @@ export function ClinicalLedgerClient({
                 </Link>
               );
             })}
-          </div>
+            </div>
+
+            {/* Pagination Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--paper-raised)] px-4 py-3 text-xs text-[var(--ink-soft)]">
+              <div>
+                Showing{" "}
+                <strong className="text-[var(--ink)]">
+                  {(safePage - 1) * pageSize + 1}&ndash;
+                  {Math.min(safePage * pageSize, filtered.length)}
+                </strong>{" "}
+                of <strong className="text-[var(--ink)]">{filtered.length}</strong>{" "}
+                clinical protocols
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5">
+                  <span>Per page:</span>
+                  <select
+                    aria-label="Clinical protocols per page"
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value));
+                      setCurrentPage(1);
+                    }}
+                    className="rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-2 py-1 text-xs text-[var(--ink)]"
+                  >
+                    <option value={10}>10</option>
+                    <option value={20}>20</option>
+                    <option value={50}>50</option>
+                  </select>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => goToPage(safePage - 1)}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-subtle)] disabled:opacity-45"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </button>
+
+                <div className="flex items-center gap-1">
+                  {pageNumbers.map((item, idx) =>
+                    item === "ellipsis" ? (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        className="px-1.5 text-[var(--ink-soft)]"
+                      >
+                        &hellip;
+                      </span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => goToPage(item)}
+                        aria-current={item === safePage ? "page" : undefined}
+                        className={`min-w-7 rounded-full px-2 py-1 text-xs font-medium transition-colors ${
+                          item === safePage
+                            ? "bg-[var(--ink)] text-[var(--paper-raised)]"
+                            : "border border-[var(--line)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        {item}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => goToPage(safePage + 1)}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-subtle)] disabled:opacity-45"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </section>
     </div>
