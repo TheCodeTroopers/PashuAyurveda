@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  queueBatchExtractionJobs,
   queueExtractionJob,
   type JobQueueSourceRecord,
   type JobQueueStorePort,
@@ -226,4 +227,68 @@ test("Stage 4: rejects missing, archived, and unsupported documents + enforces a
 
   assert.equal(canManageUsers("admin"), true);
   assert.equal(canManageUsers("user"), false);
+});
+
+test("Stage 4: queueBatchExtractionJobs queues pending and failed docs and skips active/purged docs", async () => {
+  const { store, docs, jobs, audits } = makeFakeJobQueueStore([
+    {
+      id: "doc-pending-1",
+      filename: "Intro.docx",
+      mime_type:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      checksum: "hash-1",
+      storage_path: "drive/p1/Intro.docx",
+      processing_status: "pending",
+    },
+    {
+      id: "doc-failed-2",
+      filename: "Herbs.pdf",
+      mime_type: "application/pdf",
+      checksum: "hash-2",
+      storage_path: "drive/p2/Herbs.pdf",
+      processing_status: "failed",
+    },
+    {
+      id: "doc-purged-3",
+      filename: "Purged.docx",
+      mime_type:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      checksum: "hash-3",
+      storage_path: "",
+      processing_status: "extracted",
+    },
+    {
+      id: "doc-archived-4",
+      filename: "Old.pdf",
+      mime_type: "application/pdf",
+      checksum: "hash-4",
+      storage_path: "drive/p4/Old.pdf",
+      processing_status: "archived",
+    },
+  ]);
+
+  const res = await queueBatchExtractionJobs({
+    documentIds: [
+      "doc-pending-1",
+      "doc-failed-2",
+      "doc-purged-3",
+      "doc-archived-4",
+      "doc-missing-5",
+      "doc-pending-1", // duplicate id deduplicated
+    ],
+    actorId: "admin-1",
+    actorEmail: "admin@pashu.org",
+    store,
+  });
+
+  assert.equal(res.queuedCount, 2);
+  assert.deepEqual(res.queuedIds, ["doc-pending-1", "doc-failed-2"]);
+  assert.equal(res.skippedCount, 2);
+  assert.deepEqual(res.skippedIds, ["doc-purged-3", "doc-archived-4"]);
+  assert.equal(res.failedCount, 1);
+  assert.equal(res.errors[0]?.code, "DOCUMENT_NOT_FOUND");
+  assert.equal(docs.get("doc-pending-1")?.processing_status, "queued");
+  assert.equal(docs.get("doc-failed-2")?.processing_status, "queued");
+  assert.equal(jobs.length, 2);
+  assert.equal(audits.length, 2);
 });

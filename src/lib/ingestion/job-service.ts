@@ -179,3 +179,63 @@ export async function queueExtractionJob(params: {
     job: inserted.job,
   };
 }
+
+export interface BatchQueueExtractionResult {
+  queuedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  queuedIds: string[];
+  skippedIds: string[];
+  errors: Array<{ documentId: string; code: string; error: string }>;
+}
+
+const SKIPPABLE_BATCH_CODES = new Set([
+  "JOB_ALREADY_ACTIVE",
+  "SOURCE_FILE_PURGED",
+  "DOCUMENT_ARCHIVED",
+  "DOCUMENT_NOT_ELIGIBLE_STATUS",
+]);
+
+/**
+ * Queues extraction jobs for a batch of source document IDs, skipping ineligible or active ones.
+ */
+export async function queueBatchExtractionJobs(params: {
+  documentIds: string[];
+  actorId: string;
+  actorEmail: string;
+  store: JobQueueStorePort;
+}): Promise<BatchQueueExtractionResult> {
+  const uniqueIds = Array.from(
+    new Set(params.documentIds.map((id) => id.trim()).filter(Boolean))
+  );
+  const queuedIds: string[] = [];
+  const skippedIds: string[] = [];
+  const errors: Array<{ documentId: string; code: string; error: string }> =
+    [];
+
+  for (const documentId of uniqueIds) {
+    const res = await queueExtractionJob({
+      documentId,
+      actorId: params.actorId,
+      actorEmail: params.actorEmail,
+      store: params.store,
+    });
+
+    if (res.ok) {
+      queuedIds.push(documentId);
+    } else if (SKIPPABLE_BATCH_CODES.has(res.code)) {
+      skippedIds.push(documentId);
+    } else {
+      errors.push({ documentId, code: res.code, error: res.error });
+    }
+  }
+
+  return {
+    queuedCount: queuedIds.length,
+    skippedCount: skippedIds.length,
+    failedCount: errors.length,
+    queuedIds,
+    skippedIds,
+    errors,
+  };
+}

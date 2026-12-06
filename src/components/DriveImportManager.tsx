@@ -214,6 +214,7 @@ export function DriveImportManager({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [purgingId, setPurgingId] = useState<string | null>(null);
   const [processingDocId, setProcessingDocId] = useState<string | null>(null);
+  const [processingAll, setProcessingAll] = useState(false);
   const [aiExtractingDocId, setAiExtractingDocId] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
 
@@ -754,6 +755,65 @@ export function DriveImportManager({
       showToast("Network error while queueing extraction job.", "error");
     } finally {
       setProcessingDocId(null);
+    }
+  };
+
+  const processableDocs = useMemo(
+    () =>
+      importedDocs.filter(
+        (doc) =>
+          Boolean(doc.storage_path) &&
+          (doc.processing_status === "pending" ||
+            doc.processing_status === "failed") &&
+          doc.latest_job?.status !== "queued" &&
+          doc.latest_job?.status !== "running"
+      ),
+    [importedDocs]
+  );
+
+  const handleQueueProcessAll = async () => {
+    if (!canUseLiveApi || processableDocs.length === 0) return;
+    setProcessingAll(true);
+    try {
+      const res = await fetch("/api/drive/documents/process-all", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          documentIds: processableDocs.map((doc) => doc.id),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(
+          data.error ?? "Failed to queue batch extraction.",
+          "error"
+        );
+        await refreshImportedDocs();
+        return;
+      }
+
+      const queuedCount = Number(data.queuedCount ?? 0);
+      const failedCount = Number(data.failedCount ?? 0);
+      if (queuedCount > 0) {
+        showToast(
+          `Queued ${queuedCount} document(s) for extraction${
+            failedCount > 0 ? ` (${failedCount} failed)` : ""
+          }.`,
+          "success"
+        );
+      } else if (failedCount > 0) {
+        showToast(
+          `Unable to queue ${failedCount} document(s).`,
+          "error"
+        );
+      } else {
+        showToast("All eligible documents are already queued or extracted.", "info");
+      }
+      await refreshImportedDocs();
+    } catch {
+      showToast("Network error while queueing batch extraction.", "error");
+    } finally {
+      setProcessingAll(false);
     }
   };
 
@@ -1359,7 +1419,7 @@ export function DriveImportManager({
 
       {/* Imported Source Documents Ledger */}
       <div className="space-y-3 pt-2 border-t border-[var(--line)]">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-[var(--sage-deep)]" />
             <h4 className="font-serif text-base font-semibold">
@@ -1367,14 +1427,34 @@ export function DriveImportManager({
             </h4>
           </div>
           {canUseLiveApi && (
-            <button
-              type="button"
-              disabled={docsLoading}
-              onClick={refreshImportedDocs}
-              className="text-xs text-[var(--ink-soft)] hover:text-[var(--ink)] underline"
-            >
-              {docsLoading ? "Refreshing..." : "Sync list"}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={processingAll || processableDocs.length === 0}
+                onClick={handleQueueProcessAll}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--sage-deep)] text-white px-3.5 py-1.5 text-xs font-medium hover:opacity-90 disabled:opacity-45"
+                title="Queue extraction for all pending or failed documents"
+              >
+                {processingAll ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Play className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {processingAll
+                    ? "Queueing All..."
+                    : `Process All (${processableDocs.length})`}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={docsLoading}
+                onClick={refreshImportedDocs}
+                className="text-xs text-[var(--ink-soft)] hover:text-[var(--ink)] underline"
+              >
+                {docsLoading ? "Refreshing..." : "Sync list"}
+              </button>
+            </div>
           )}
         </div>
 
@@ -1514,7 +1594,9 @@ export function DriveImportManager({
                           {canQueue && canUseLiveApi && (
                             <button
                               type="button"
-                              disabled={processingDocId === doc.id}
+                              disabled={
+                                processingDocId === doc.id || processingAll
+                              }
                               onClick={() =>
                                 handleQueueProcess(doc.id, doc.filename)
                               }
