@@ -14,6 +14,7 @@ import {
   Loader2,
   RotateCcw,
   ExternalLink,
+  ChevronLeft,
   ChevronRight,
   Lock,
   Link2,
@@ -75,6 +76,104 @@ function formatBytes(bytes: number): string {
   return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
+function PaginationBar({
+  itemLabel,
+  currentPage,
+  totalPages,
+  pageSize,
+  totalLoaded,
+  hasMoreRemote = false,
+  loading = false,
+  onPageSizeChange,
+  onPrev,
+  onNext,
+}: {
+  itemLabel: string;
+  currentPage: number;
+  totalPages: number;
+  pageSize: number;
+  totalLoaded: number;
+  hasMoreRemote?: boolean;
+  loading?: boolean;
+  onPageSizeChange: (nextSize: number) => void;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  const startIdx = totalLoaded === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const endIdx = Math.min(currentPage * pageSize, totalLoaded);
+  const needsRemoteFetch = currentPage >= totalPages && hasMoreRemote;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper)]/65 px-3.5 py-2.5 text-xs text-[var(--ink-soft)]">
+      <div>
+        Showing{" "}
+        <strong className="text-[var(--ink)]">
+          {startIdx}&ndash;{endIdx}
+        </strong>{" "}
+        of{" "}
+        <strong className="text-[var(--ink)]">
+          {totalLoaded}
+          {hasMoreRemote ? "+" : ""}
+        </strong>{" "}
+        {itemLabel}
+        {hasMoreRemote && (
+          <span className="ml-1.5 text-[11px] text-[var(--sage-deep)]">
+            &middot; More in Google Drive
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex items-center gap-1.5">
+          <span>Rows:</span>
+          <select
+            aria-label={`Rows per page for ${itemLabel}`}
+            value={pageSize}
+            disabled={loading}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            className="rounded-lg border border-[var(--line-strong)] bg-[var(--paper-raised)] px-2 py-1 text-xs text-[var(--ink)]"
+          >
+            <option value={10}>10</option>
+            <option value={25}>25</option>
+            <option value={50}>50</option>
+          </select>
+        </label>
+
+        <button
+          type="button"
+          disabled={currentPage <= 1 || loading}
+          onClick={onPrev}
+          className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-subtle)] disabled:opacity-45"
+        >
+          <ChevronLeft className="w-3.5 h-3.5" />
+          <span>Previous</span>
+        </button>
+
+        <span className="px-1 font-medium text-[var(--ink)]">
+          Page {currentPage} of {totalPages}
+          {hasMoreRemote ? "+" : ""}
+        </span>
+
+        <button
+          type="button"
+          disabled={loading || (currentPage >= totalPages && !hasMoreRemote)}
+          onClick={onNext}
+          className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-subtle)] disabled:opacity-45"
+        >
+          <span>
+            {loading && needsRemoteFetch
+              ? "Loading..."
+              : needsRemoteFetch
+                ? "Next (Load More)"
+                : "Next"}
+          </span>
+          <ChevronRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function DriveImportManager({
   session,
   initialDocuments,
@@ -96,6 +195,8 @@ export function DriveImportManager({
   const [folders, setFolders] = useState<DriveBrowseFolder[]>([]);
   const [files, setFiles] = useState<DriveBrowseFile[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
+  const [drivePage, setDrivePage] = useState(1);
+  const [drivePageSize, setDrivePageSize] = useState(10);
   const [browseLoading, setBrowseLoading] = useState(false);
   const [browseError, setBrowseError] = useState<string | null>(null);
 
@@ -107,6 +208,8 @@ export function DriveImportManager({
   // Imported documents ledger
   const [importedDocs, setImportedDocs] =
     useState<SourceDocumentWithJob[]>(initialDocuments);
+  const [docsPage, setDocsPage] = useState(1);
+  const [docsPageSize, setDocsPageSize] = useState(10);
   const [docsLoading, setDocsLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [purgingId, setPurgingId] = useState<string | null>(null);
@@ -175,8 +278,8 @@ export function DriveImportManager({
       append?: boolean;
       pushCrumb?: Breadcrumb;
       resetCrumbsTo?: Breadcrumb[];
-    }) => {
-      if (!canUseLiveApi) return;
+    }): Promise<{ ok: boolean; addedFiles: number }> => {
+      if (!canUseLiveApi) return { ok: false, addedFiles: 0 };
       setBrowseLoading(true);
       setBrowseError(null);
       try {
@@ -190,7 +293,7 @@ export function DriveImportManager({
         const data = await res.json();
         if (!res.ok) {
           setBrowseError(data.error ?? "Failed to load Google Drive folder.");
-          return;
+          return { ok: false, addedFiles: 0 };
         }
 
         const payload = data as DriveBrowseResult;
@@ -202,16 +305,32 @@ export function DriveImportManager({
           setBreadcrumbs([{ id: payload.folder.id, name: payload.folder.name }]);
         }
 
+        let addedFiles = payload.files.length;
         if (opts?.append) {
-          setFiles((prev) => [...prev, ...payload.files]);
+          setFolders((prev) => {
+            const seen = new Set(prev.map((folder) => folder.id));
+            return [
+              ...prev,
+              ...payload.folders.filter((folder) => !seen.has(folder.id)),
+            ];
+          });
+          setFiles((prev) => {
+            const seen = new Set(prev.map((file) => file.id));
+            const uniqueNew = payload.files.filter((file) => !seen.has(file.id));
+            addedFiles = uniqueNew.length;
+            return [...prev, ...uniqueNew];
+          });
         } else {
           setFolders(payload.folders);
           setFiles(payload.files);
           setSelectedIds([]);
+          setDrivePage(1);
         }
         setNextPageToken(payload.nextPageToken);
+        return { ok: true, addedFiles };
       } catch {
         setBrowseError("Network error while contacting Google Drive endpoint.");
+        return { ok: false, addedFiles: 0 };
       } finally {
         setBrowseLoading(false);
       }
@@ -349,6 +468,8 @@ export function DriveImportManager({
       setFolders([]);
       setBreadcrumbs([]);
       setSelectedIds([]);
+      setDrivePage(1);
+      setNextPageToken(null);
       setPickingFolder(false);
       showToast("Google Drive disconnected.", "info");
       await checkDriveStatus();
@@ -357,9 +478,36 @@ export function DriveImportManager({
     }
   };
 
-  const selectableFiles = useMemo(
-    () => files.filter((f) => !f.existingImport),
-    [files]
+  const totalDrivePages = Math.max(1, Math.ceil(files.length / drivePageSize));
+  const safeDrivePage = Math.min(drivePage, totalDrivePages);
+
+  const paginatedDriveFiles = useMemo(
+    () =>
+      files.slice(
+        (safeDrivePage - 1) * drivePageSize,
+        safeDrivePage * drivePageSize
+      ),
+    [files, safeDrivePage, drivePageSize]
+  );
+
+  const paginatedSelectableFiles = useMemo(
+    () => paginatedDriveFiles.filter((f) => !f.existingImport),
+    [paginatedDriveFiles]
+  );
+
+  const totalDocsPages = Math.max(
+    1,
+    Math.ceil(importedDocs.length / docsPageSize)
+  );
+  const safeDocsPage = Math.min(docsPage, totalDocsPages);
+
+  const paginatedImportedDocs = useMemo(
+    () =>
+      importedDocs.slice(
+        (safeDocsPage - 1) * docsPageSize,
+        safeDocsPage * docsPageSize
+      ),
+    [importedDocs, safeDocsPage, docsPageSize]
   );
 
   const toggleSelect = (id: string) => {
@@ -369,13 +517,32 @@ export function DriveImportManager({
   };
 
   const toggleSelectAll = () => {
-    if (
-      selectableFiles.length > 0 &&
-      selectableFiles.every((f) => selectedIds.includes(f.id))
-    ) {
-      setSelectedIds([]);
+    const pageIds = paginatedSelectableFiles.map((f) => f.id);
+    if (pageIds.length === 0) return;
+    const allSelectedOnPage = pageIds.every((id) => selectedIds.includes(id));
+
+    if (allSelectedOnPage) {
+      const pageIdSet = new Set(pageIds);
+      setSelectedIds((prev) => prev.filter((id) => !pageIdSet.has(id)));
     } else {
-      setSelectedIds(selectableFiles.map((f) => f.id));
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+    }
+  };
+
+  const handleDriveNextPage = async () => {
+    if (safeDrivePage < totalDrivePages) {
+      setDrivePage(safeDrivePage + 1);
+      return;
+    }
+    if (!nextPageToken) return;
+    const res = await loadFolder({
+      folderId: breadcrumbs[breadcrumbs.length - 1]?.id,
+      pageToken: nextPageToken,
+      append: true,
+      resetCrumbsTo: breadcrumbs,
+    });
+    if (res.ok && res.addedFiles > 0) {
+      setDrivePage(safeDrivePage + 1);
     }
   };
 
@@ -987,13 +1154,15 @@ export function DriveImportManager({
                   <th className="py-2.5 pl-3 pr-2 w-9">
                     <input
                       type="checkbox"
-                      aria-label="Select all unimported files"
+                      aria-label="Select all unimported files on this page"
                       checked={
-                        selectableFiles.length > 0 &&
-                        selectableFiles.every((f) => selectedIds.includes(f.id))
+                        paginatedSelectableFiles.length > 0 &&
+                        paginatedSelectableFiles.every((f) =>
+                          selectedIds.includes(f.id)
+                        )
                       }
                       onChange={toggleSelectAll}
-                      disabled={selectableFiles.length === 0 || importing}
+                      disabled={paginatedSelectableFiles.length === 0 || importing}
                     />
                   </th>
                   <th className="py-2.5 pr-4">Document</th>
@@ -1012,11 +1181,11 @@ export function DriveImportManager({
                     >
                       {browseLoading
                         ? "Loading Drive folder..."
-                        : "No PDF or DOCX documents found in this folder."}
+                        : "No PDF, DOCX, or Google Docs found in this folder."}
                     </td>
                   </tr>
                 ) : (
-                  files.map((file) => {
+                  paginatedDriveFiles.map((file) => {
                     const isExisting = Boolean(file.existingImport);
                     const isArchived =
                       file.existingImport?.processing_status === "archived";
@@ -1092,24 +1261,22 @@ export function DriveImportManager({
             </table>
           </div>
 
-          {nextPageToken && (
-            <div className="flex justify-center">
-              <button
-                type="button"
-                disabled={browseLoading}
-                onClick={() =>
-                  loadFolder({
-                    folderId: breadcrumbs[breadcrumbs.length - 1]?.id,
-                    pageToken: nextPageToken,
-                    append: true,
-                    resetCrumbsTo: breadcrumbs,
-                  })
-                }
-                className="rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-1.5 text-xs font-medium hover:bg-[var(--paper-subtle)]"
-              >
-                {browseLoading ? "Loading..." : "Load Next Page"}
-              </button>
-            </div>
+          {(files.length > 0 || Boolean(nextPageToken)) && (
+            <PaginationBar
+              itemLabel="documents"
+              currentPage={safeDrivePage}
+              totalPages={totalDrivePages}
+              pageSize={drivePageSize}
+              totalLoaded={files.length}
+              hasMoreRemote={Boolean(nextPageToken)}
+              loading={browseLoading}
+              onPageSizeChange={(nextSize) => {
+                setDrivePageSize(nextSize);
+                setDrivePage(1);
+              }}
+              onPrev={() => setDrivePage(Math.max(1, safeDrivePage - 1))}
+              onNext={handleDriveNextPage}
+            />
           )}
         </div>
       )}
@@ -1228,7 +1395,7 @@ export function DriveImportManager({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--line)]">
-                {importedDocs.map((doc) => {
+                {paginatedImportedDocs.map((doc) => {
                   const job = doc.latest_job ?? null;
                   const segCount = doc.segment_count ?? 0;
                   const meta = (job?.extraction_metadata ?? {}) as {
@@ -1485,6 +1652,21 @@ export function DriveImportManager({
               </tbody>
             </table>
           </div>
+        )}
+        {importedDocs.length > 0 && (
+          <PaginationBar
+            itemLabel="imported documents"
+            currentPage={safeDocsPage}
+            totalPages={totalDocsPages}
+            pageSize={docsPageSize}
+            totalLoaded={importedDocs.length}
+            onPageSizeChange={(nextSize) => {
+              setDocsPageSize(nextSize);
+              setDocsPage(1);
+            }}
+            onPrev={() => setDocsPage(Math.max(1, safeDocsPage - 1))}
+            onNext={() => setDocsPage(Math.min(totalDocsPages, safeDocsPage + 1))}
+          />
         )}
       </div>
 

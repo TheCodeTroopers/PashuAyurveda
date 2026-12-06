@@ -300,7 +300,7 @@ export async function listAuditLogs(limit = 50): Promise<AuditLog[]> {
 }
 
 export async function listSourceDocuments(
-  limit = 100
+  limit = 250
 ): Promise<SourceDocument[]> {
   if (!isSupabaseConfigured()) return [];
   const supabase = await createServerSupabaseClient();

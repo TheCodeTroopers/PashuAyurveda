@@ -78,7 +78,7 @@ export default async function AdminPage({
     listEntries({ includeNonPublished: true }),
     listAllProfiles(),
     listAuditLogs(40),
-    listSourceDocuments(100),
+    listSourceDocuments(250),
   ]);
 
   const viewerData = await loadExtractionViewerInitialData(

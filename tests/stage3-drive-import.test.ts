@@ -635,3 +635,94 @@ test("12. Native Google Docs list, export as DOCX, and import with normalized .d
     )
   );
 });
+
+test("13. Drive folder listing forwards pageToken and preserves nextPageToken across pages", async () => {
+  const rootMeta: DriveItem = {
+    id: TEST_ROOT_FOLDER,
+    name: "study material new",
+    mimeType: "application/vnd.google-apps.folder",
+    parents: [],
+    size: 0,
+    modifiedTime: "2026-12-06T00:00:00Z",
+    webViewLink: "https://drive.google.com/drive/folders/root",
+    trashed: false,
+  };
+  const allDocs: DriveItem[] = [
+    {
+      id: "docPageItem01",
+      name: "Doc 1",
+      mimeType: GOOGLE_DOC_MIME_TYPE,
+      parents: [TEST_ROOT_FOLDER],
+      size: 0,
+      modifiedTime: "2026-12-06T00:00:00Z",
+      webViewLink: "https://docs.google.com/document/d/docPageItem01/edit",
+      trashed: false,
+    },
+    {
+      id: "docPageItem02",
+      name: "Doc 2",
+      mimeType: GOOGLE_DOC_MIME_TYPE,
+      parents: [TEST_ROOT_FOLDER],
+      size: 0,
+      modifiedTime: "2026-12-06T00:00:00Z",
+      webViewLink: "https://docs.google.com/document/d/docPageItem02/edit",
+      trashed: false,
+    },
+    {
+      id: "docPageItem03",
+      name: "Doc 3.pdf",
+      mimeType: "application/pdf",
+      parents: [TEST_ROOT_FOLDER],
+      size: 120,
+      modifiedTime: "2026-12-06T00:00:00Z",
+      webViewLink: "https://drive.google.com/file/d/docPageItem03/view",
+      trashed: false,
+    },
+  ];
+
+  const drive = new GoogleDriveClient({
+    accessToken: "mock-oauth-access-token",
+    rootFolderId: TEST_ROOT_FOLDER,
+    maxFileSizeBytes: 5 * 1024 * 1024,
+    maxFileSizeMb: 5,
+    fetchImpl: async (input) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      if (url.pathname.endsWith(`/files/${TEST_ROOT_FOLDER}`)) {
+        return new Response(JSON.stringify(rootMeta), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.pathname.endsWith("/files")) {
+        const size = Number(url.searchParams.get("pageSize") ?? "100");
+        const offset = Number(url.searchParams.get("pageToken") ?? "0");
+        const slice = allDocs.slice(offset, offset + size);
+        const nextOffset = offset + size;
+        return new Response(
+          JSON.stringify({
+            files: slice,
+            nextPageToken: nextOffset < allDocs.length ? String(nextOffset) : null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    },
+  });
+
+  const p1 = await drive.listFolderContents({
+    folderId: TEST_ROOT_FOLDER,
+    pageSize: 2,
+  });
+  assert.equal(p1.rawFiles.length, 2);
+  assert.equal(p1.nextPageToken, "2");
+
+  const p2 = await drive.listFolderContents({
+    folderId: TEST_ROOT_FOLDER,
+    pageSize: 2,
+    pageToken: p1.nextPageToken ?? undefined,
+  });
+  assert.equal(p2.rawFiles.length, 1);
+  assert.equal(p2.rawFiles[0].id, "docPageItem03");
+  assert.equal(p2.nextPageToken, null);
+});

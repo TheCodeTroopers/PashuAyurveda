@@ -14,7 +14,7 @@ export async function GET() {
       "id, filename, drive_file_id, drive_web_view_link, mime_type, file_size, checksum, storage_path, page_count, processing_status, uploaded_by, created_at, updated_at"
     )
     .order("created_at", { ascending: false })
-    .limit(100);
+    .limit(250);
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

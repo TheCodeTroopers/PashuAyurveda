@@ -47,7 +47,7 @@ export default async function AdminExtractionsPage({
   }
 
   const params = await searchParams;
-  const sourceDocuments = await listSourceDocuments(100);
+  const sourceDocuments = await listSourceDocuments(250);
   const viewerData = await loadExtractionViewerInitialData(
     session.configured,
     sourceDocuments,
