@@ -1,4 +1,5 @@
 import logging
+import re
 import threading
 import time
 from typing import Any, Callable, Protocol
@@ -47,10 +48,33 @@ def _parse_retry_after_seconds(resp: httpx.Response, default_delay: float) -> fl
         try:
             parsed = float(raw)
             if parsed > 0:
-                return min(parsed, 60.0)
+                return min(parsed + 1.0, 65.0)
         except ValueError:
             pass
-    return min(default_delay, 60.0)
+
+    try:
+        body_text = resp.text or ""
+        m = re.search(r'"retryDelay"\s*:\s*"([0-9]+(?:\.[0-9]+)?)s"', body_text)
+        if m:
+            return min(float(m.group(1)) + 1.0, 65.0)
+        m2 = re.search(r'Please retry in ([0-9]+(?:\.[0-9]+)?)s', body_text)
+        if m2:
+            return min(float(m2.group(1)) + 1.0, 65.0)
+    except Exception:
+        pass
+
+    return min(default_delay, 65.0)
+
+
+def _extract_provider_error_summary(resp: httpx.Response) -> str:
+    try:
+        payload = resp.json()
+        err = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(err, dict) and isinstance(err.get("message"), str):
+            return err["message"].strip()[:220]
+    except Exception:
+        pass
+    return ""
 
 
 def post_json_with_pacing_and_backoff(
@@ -60,9 +84,9 @@ def post_json_with_pacing_and_backoff(
     headers: dict[str, str],
     payload: dict[str, Any],
     timeout_seconds: int,
-    min_interval_seconds: float = 4.0,
-    max_retries: int = 3,
-    base_backoff_seconds: float = 5.0,
+    min_interval_seconds: float = 6.5,
+    max_retries: int = 4,
+    base_backoff_seconds: float = 15.0,
     pacer: _RequestPacer | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     post_fn: Callable[..., httpx.Response] | None = None,
@@ -97,21 +121,24 @@ def post_json_with_pacing_and_backoff(
             ) from exc
 
         if resp.status_code in TRANSIENT_HTTP_STATUS_CODES:
+            err_summary = _extract_provider_error_summary(resp)
             if attempt < max_retries:
                 default_delay = base_backoff_seconds * (2**attempt)
                 delay = _parse_retry_after_seconds(resp, default_delay)
                 logger.warning(
-                    "%s temporary HTTP %d; backing off %.1fs (attempt %d/%d)",
+                    "%s temporary HTTP %d (%s); backing off %.1fs (attempt %d/%d)",
                     provider_label,
                     resp.status_code,
+                    err_summary or "no detail",
                     delay,
                     attempt + 1,
                     max_retries,
                 )
                 sleep_fn(delay)
                 continue
+            detail_suffix = f" ({err_summary})" if err_summary else ""
             raise TransientAIProviderError(
-                f"{provider_label} temporary HTTP {resp.status_code} response.",
+                f"{provider_label} temporary HTTP {resp.status_code} response{detail_suffix}.",
                 code=f"AI_HTTP_{resp.status_code}",
             )
 
@@ -237,8 +264,8 @@ class OpenAICompatibleProvider:
         base_url: str = "https://api.openai.com/v1",
         temperature: float = 0.0,
         timeout_seconds: int = 60,
-        min_interval_seconds: float = 4.0,
-        max_retries: int = 3,
+        min_interval_seconds: float = 6.5,
+        max_retries: int = 4,
     ) -> None:
         self._api_key = api_key
         self.model_name = model_name
@@ -299,8 +326,8 @@ class GeminiProvider:
         model_name: str,
         temperature: float = 0.0,
         timeout_seconds: int = 60,
-        min_interval_seconds: float = 4.0,
-        max_retries: int = 3,
+        min_interval_seconds: float = 6.5,
+        max_retries: int = 4,
     ) -> None:
         self._api_key = api_key
         self.model_name = model_name

@@ -658,7 +658,10 @@ def test_llm_pacer_and_429_backoff_recovery() -> None:
         if attempts["count"] == 1:
             return httpx.Response(429, headers={"Retry-After": "7"}, json={"error": "rate limit"})
         if attempts["count"] == 2:
-            return httpx.Response(503, json={"error": "overloaded"})
+            return httpx.Response(
+                429,
+                json={"error": {"message": "Quota exceeded. Please retry in 12.5s."}},
+            )
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
 
     res = post_json_with_pacing_and_backoff(
@@ -668,11 +671,11 @@ def test_llm_pacer_and_429_backoff_recovery() -> None:
         payload={"test": True},
         timeout_seconds=30,
         min_interval_seconds=0.0,
-        max_retries=3,
-        base_backoff_seconds=5.0,
+        max_retries=4,
+        base_backoff_seconds=15.0,
         sleep_fn=lambda s: backoff_sleeps.append(s),
         post_fn=fake_post,
     )
     assert attempts["count"] == 3
-    assert backoff_sleeps == [7.0, 10.0]
+    assert backoff_sleeps == [8.0, 13.5]
     assert "candidates" in res
