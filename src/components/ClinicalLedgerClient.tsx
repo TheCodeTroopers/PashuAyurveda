@@ -27,7 +27,7 @@ const AUTHORS = [
     role: "Principal\nSDM College of Ayurveda Hospital and Research Centre\nUdupi, Karnataka",
   },
   {
-    name: "Dr. Bimal Kumar Chaduhary",
+    name: "Dr. Bimal Kumar Chaudhary",
     role: "Block Veterinary Officer,\nFARD Department,\nGovt of Odisha",
   },
 ];
