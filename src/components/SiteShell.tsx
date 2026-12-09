@@ -4,10 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  Sprout,
-  Bookmark,
   ShieldCheck,
-  Search,
   UserCheck,
   Lock,
   Loader2,
@@ -96,28 +93,11 @@ export function SiteShell({
 
   const navItems = [
     {
-      href: "/herbs",
-      label: "Materia Medica",
-      icon: Sprout,
-      show: true,
-      match: (p: string) => p.startsWith("/herbs"),
-    },
-    {
-      href: "/bookmarks",
-      label: "Saved",
-      icon: Bookmark,
-      show: true,
-      match: (p: string) => p.startsWith("/bookmarks"),
-    },
-    {
       href: "/admin",
       label: "Admin Workspace",
       icon: ShieldCheck,
       show: isAdmin(session.role),
-      match: (p: string) =>
-        p.startsWith("/admin") ||
-        p.startsWith("/studio") ||
-        p.startsWith("/review"),
+      match: (p: string) => p.startsWith("/admin"),
     },
   ].filter((item) => item.show);
 
@@ -192,9 +172,9 @@ export function SiteShell({
                 type="button"
                 onClick={() => setSearchOpen(true)}
                 className="pa-search-input flex items-center justify-between text-left text-sm text-[var(--muted)] cursor-pointer"
-                title="Search protocols & herbs (Ctrl+K)"
+                title="Search all sections (Ctrl+K)"
               >
-                <span>Search all sections...</span>
+                <span>Search all sections</span>
                 <kbd className="hidden md:inline-block rounded border border-[var(--line)] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">
                   ⌘K
                 </kbd>
@@ -213,18 +193,6 @@ export function SiteShell({
                   ) : null}
                   <span>Home</span>
                 </Link>
-              )}
-
-              {isHome && (
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen(true)}
-                  className="pa-pill-btn text-xs hidden sm:inline-flex"
-                  title="Quick jump search (Ctrl+K)"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">⌘K</span>
-                </button>
               )}
 
               {navItems.map((item) => {
@@ -249,7 +217,7 @@ export function SiteShell({
                     ) : (
                       <Icon className="w-3.5 h-3.5" />
                     )}
-                    <span className="hidden sm:inline">{item.label}</span>
+                    <span>{item.label}</span>
                   </Link>
                 );
               })}
@@ -258,7 +226,7 @@ export function SiteShell({
                 type="button"
                 onClick={() => setAuthOpen(true)}
                 className="pa-pill-btn text-xs sm:text-sm"
-                title="Account & RBAC Role"
+                title="Account & Role"
               >
                 {session.user ? (
                   <UserCheck className="w-3.5 h-3.5 text-[var(--forest2)]" />

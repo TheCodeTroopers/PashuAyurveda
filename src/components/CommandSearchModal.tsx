@@ -62,6 +62,13 @@ export function CommandSearchModal({
   const navigateTo = (slug: string) => {
     onClose();
     setQuery("");
+    if (slug.includes("::")) {
+      const [sectionId, articleId] = slug.split("::");
+      router.push(
+        `/?section=${encodeURIComponent(sectionId)}&article=${encodeURIComponent(articleId)}`
+      );
+      return;
+    }
     router.push(`/entries/${slug}`);
   };
 

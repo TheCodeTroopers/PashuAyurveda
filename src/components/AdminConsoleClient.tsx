@@ -1,137 +1,62 @@
 "use client";
 
-import React, { useMemo, useRef, useState, useTransition } from "react";
-import dynamic from "next/dynamic";
+import React, { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   ShieldCheck,
   Users,
-  Database,
   Download,
-  Upload,
   History,
   Check,
-  Sparkles,
-  FileText,
-  ClipboardCheck,
-  BookOpen,
   LayoutDashboard,
-  ArrowRight,
-  Plus,
+  FileEdit,
+  BookOpen,
 } from "lucide-react";
 import Link from "next/link";
 import {
   AuditLog,
   AuthSessionState,
-  ClinicalEntry,
   ROLE_META,
-  SourceDocument,
   UserProfile,
   UserRole,
 } from "@/lib/types";
-import type { ExtractionViewerInitialData } from "@/lib/extraction-viewer-server";
-import {
-  importBackupEntriesAction,
-  seedDefaultEntriesAction,
-  updateUserRoleAction,
-} from "@/app/actions";
+import type { CompendiumDocument } from "@/lib/compendium-types";
+import { AdminCompendiumEditor } from "./AdminCompendiumEditor";
+import { updateUserRoleAction } from "@/app/actions";
 import { useToast } from "./ToastContext";
 
-function TabLoadingPanel({ label }: { label: string }) {
-  return (
-    <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-8 text-center text-sm text-[var(--ink-soft)] animate-pulse">
-      {label}
-    </div>
-  );
-}
-
-const DriveImportManager = dynamic(
-  () => import("./DriveImportManager").then((m) => m.DriveImportManager),
-  { loading: () => <TabLoadingPanel label="Loading Documents workspace..." /> }
-);
-
-const ExtractionResultsViewerClient = dynamic(
-  () =>
-    import("./ExtractionResultsViewerClient").then(
-      (m) => m.ExtractionResultsViewerClient
-    ),
-  { loading: () => <TabLoadingPanel label="Loading Extracted Knowledge..." /> }
-);
-
-const ReviewDashboardClient = dynamic(
-  () =>
-    import("./review/ReviewDashboardClient").then(
-      (m) => m.ReviewDashboardClient
-    ),
-  { loading: () => <TabLoadingPanel label="Loading Review & Approval..." /> }
-);
-
-const StudioDashboardClient = dynamic(
-  () =>
-    import("./StudioDashboardClient").then((m) => m.StudioDashboardClient),
-  { loading: () => <TabLoadingPanel label="Loading Published Repository..." /> }
-);
-
-export type AdminTabKey =
-  | "overview"
-  | "documents"
-  | "extractions"
-  | "review"
-  | "repository"
-  | "access";
+export type AdminTabKey = "articles" | "overview" | "access";
 
 interface AdminConsoleClientProps {
   session: AuthSessionState;
+  compendium: CompendiumDocument;
   profiles: UserProfile[];
-  entries: ClinicalEntry[];
   auditLogs: AuditLog[];
-  sourceDocuments: SourceDocument[];
-  dbEmpty: boolean;
   initialTab?: AdminTabKey;
-  extractionViewerData: ExtractionViewerInitialData;
+  initialSectionId?: string;
+  initialArticleId?: string;
 }
 
 const ROLES: UserRole[] = ["user", "admin"];
 
 export function AdminConsoleClient({
   session,
+  compendium,
   profiles,
-  entries,
   auditLogs,
-  sourceDocuments,
-  dbEmpty,
-  initialTab = "overview",
-  extractionViewerData,
+  initialTab = "articles",
+  initialSectionId,
+  initialArticleId,
 }: AdminConsoleClientProps) {
   const [activeTab, setActiveTab] = useState<AdminTabKey>(initialTab);
   const [isPending, startTransition] = useTransition();
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const { showToast } = useToast();
   const router = useRouter();
 
-  const switchTab = (next: AdminTabKey) => {
-    setActiveTab(next);
-    if (next !== "review") {
-      router.refresh();
-    }
-  };
-
-  const publishedCount = useMemo(
-    () => entries.filter((e) => e.status === "published").length,
-    [entries]
+  const totalArticles = useMemo(
+    () => compendium.sections.reduce((acc, s) => acc + s.entries.length, 0),
+    [compendium.sections]
   );
-  const inReviewCount = useMemo(
-    () => entries.filter((e) => e.status === "in_review").length,
-    [entries]
-  );
-  const mergeableEntries = useMemo(
-    () => entries.filter((e) => e.status !== "archived"),
-    [entries]
-  );
-  const extractedCount =
-    extractionViewerData.initialPayload?.proposals.length ??
-    extractionViewerData.initialProposalCount ??
-    0;
 
   const tabs: Array<{
     key: AdminTabKey;
@@ -139,25 +64,17 @@ export function AdminConsoleClient({
     icon: React.ComponentType<{ className?: string }>;
     badge?: string | number;
   }> = [
-    { key: "overview", label: "Dashboard", icon: LayoutDashboard },
     {
-      key: "documents",
-      label: "Documents",
-      icon: FileText,
-      badge: sourceDocuments.length,
+      key: "articles",
+      label: "Sections & Articles",
+      icon: FileEdit,
+      badge: totalArticles,
     },
     {
-      key: "extractions",
-      label: "Extracted Knowledge",
-      icon: Sparkles,
-      badge: extractedCount > 0 ? extractedCount : undefined,
-    },
-    { key: "review", label: "Review & Approval", icon: ClipboardCheck },
-    {
-      key: "repository",
-      label: "Published Repository",
-      icon: BookOpen,
-      badge: publishedCount,
+      key: "overview",
+      label: "Compendium Overview",
+      icon: LayoutDashboard,
+      badge: compendium.sections.length,
     },
     {
       key: "access",
@@ -175,64 +92,45 @@ export function AdminConsoleClient({
     });
   };
 
-  const handleSeedDefaults = () => {
-    startTransition(async () => {
-      const res = await seedDefaultEntriesAction();
-      showToast(res.message, res.ok ? "success" : "error");
-      if (res.ok) router.refresh();
-    });
-  };
-
   const handleExportBackup = () => {
-    const blob = new Blob([JSON.stringify(entries, null, 2)], {
+    const blob = new Blob([JSON.stringify(compendium, null, 2)], {
       type: "application/json",
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `pashu-ayurveda-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `pashu-ayurveda-compendium-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast("Backup exported (.json).", "success");
-  };
-
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    startTransition(async () => {
-      const res = await importBackupEntriesAction(text);
-      showToast(res.message, res.ok ? "success" : "error");
-      if (res.ok) router.refresh();
-    });
-    e.target.value = "";
+    showToast("Compendium backup exported (.json).", "success");
   };
 
   return (
     <div className="space-y-6">
-      {/* Unified Admin Workspace Header & Navigation */}
+      {/* Admin Workspace Header & Tabs */}
       <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--sage-deep)]">
               <ShieldCheck className="w-4 h-4" />
-              <span>Unified Admin Workspace</span>
+              <span>Admin Content Workspace</span>
             </div>
             <h2 className="font-serif text-2xl sm:text-3xl font-semibold">
-              Pashu Ayurveda Knowledge Pipeline
+              Pashu Ayurveda Prabodhana &mdash; Editor
             </h2>
             <p className="text-xs sm:text-sm text-[var(--ink-soft)] max-w-2xl">
-              Upload veterinary documents from Google Drive, extract and segment
-              text, review AI knowledge proposals, and publish curated entries.
+              Add or rename main sections, create or edit subsection articles,
+              paste formatted content, and upload &amp; place images anywhere
+              inside your articles.
             </p>
           </div>
 
           <Link
-            href="/studio/new"
-            className="inline-flex items-center gap-2 rounded-full bg-[var(--ink)] text-[var(--paper-raised)] px-4 py-2 text-xs sm:text-sm font-medium hover:bg-[var(--sage-deep)] transition-colors shrink-0"
+            href="/"
+            className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] text-[var(--ink)] px-4 py-2 text-xs sm:text-sm font-medium hover:bg-[var(--paper-subtle)] transition-colors shrink-0"
           >
-            <Plus className="w-4 h-4" />
-            <span>New Monograph</span>
+            <BookOpen className="w-4 h-4" />
+            <span>View Public Site</span>
           </Link>
         </div>
 
@@ -248,8 +146,8 @@ export function AdminConsoleClient({
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => switchTab(tab.key)}
-                className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors ${
+                onClick={() => setActiveTab(tab.key)}
+                className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                   active
                     ? "bg-[var(--ink)] text-[var(--paper-raised)]"
                     : "border border-[var(--line)] bg-[var(--paper)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
@@ -260,7 +158,9 @@ export function AdminConsoleClient({
                 {tab.badge !== undefined && (
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[10px] ${
-                      active ? "bg-white/20 text-white" : "bg-[var(--paper-subtle)]"
+                      active
+                        ? "bg-white/20 text-white"
+                        : "bg-[var(--paper-subtle)]"
                     }`}
                   >
                     {tab.badge}
@@ -272,165 +172,53 @@ export function AdminConsoleClient({
         </nav>
       </div>
 
-      {/* Section 1: Dashboard Overview */}
+      {/* Section 1: Sections & Articles Editor */}
+      {activeTab === "articles" && (
+        <AdminCompendiumEditor
+          initialDocument={compendium}
+          configured={session.configured}
+          initialSectionId={initialSectionId}
+          initialArticleId={initialArticleId}
+        />
+      )}
+
+      {/* Section 2: Compendium Overview */}
       {activeTab === "overview" && (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab("documents")}
-              className="text-left rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-5 hover:border-[var(--sage-deep)] transition-colors"
-            >
-              <div className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-soft)]">
-                Source Documents
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {compendium.sections.map((sec) => (
+              <div
+                key={sec.id}
+                className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-5 space-y-2"
+                style={{ borderLeftWidth: "5px", borderLeftColor: sec.color }}
+              >
+                <div className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-soft)]">
+                  Main Section
+                </div>
+                <h3 className="font-serif text-lg font-semibold">{sec.name}</h3>
+                <div className="text-2xl font-serif font-semibold">
+                  {sec.entries.length}{" "}
+                  <span className="text-xs font-sans font-normal text-[var(--ink-soft)]">
+                    {sec.entries.length === 1 ? "topic" : "topics"}
+                  </span>
+                </div>
+                <div className="pt-2">
+                  <Link
+                    href={`/admin?section=${encodeURIComponent(sec.id)}`}
+                    onClick={() => setActiveTab("articles")}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--sage-deep)] hover:underline"
+                  >
+                    <FileEdit className="w-3.5 h-3.5" />
+                    <span>Edit section articles</span>
+                  </Link>
+                </div>
               </div>
-              <div className="mt-1 font-serif text-3xl font-semibold">
-                {sourceDocuments.length}
-              </div>
-              <div className="mt-1 text-xs text-[var(--sage-deep)] inline-flex items-center gap-1">
-                <span>Drive import &amp; segmentation</span>
-                <ArrowRight className="w-3 h-3" />
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("extractions")}
-              className="text-left rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-5 hover:border-[var(--sage-deep)] transition-colors"
-            >
-              <div className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-soft)]">
-                AI Extraction Runs
-              </div>
-              <div className="mt-1 font-serif text-3xl font-semibold">
-                {extractionViewerData.recentJobs.length}
-              </div>
-              <div className="mt-1 text-xs text-[var(--sage-deep)] inline-flex items-center gap-1">
-                <span>Inspect extracted concepts</span>
-                <ArrowRight className="w-3 h-3" />
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("review")}
-              className="text-left rounded-2xl border border-[#BE7A2B]/45 bg-[#FBF2E4]/75 p-5 hover:border-[#8C5416] transition-colors"
-            >
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#8C5416]">
-                Review &amp; Approval
-              </div>
-              <div className="mt-1 font-serif text-3xl font-semibold text-[#6E4011]">
-                {inReviewCount} in review
-              </div>
-              <div className="mt-1 text-xs text-[#8C5416] inline-flex items-center gap-1">
-                <span>Approve, edit, or merge</span>
-                <ArrowRight className="w-3 h-3" />
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("repository")}
-              className="text-left rounded-2xl border border-[#6E7A4C]/45 bg-[#EFF2E6]/80 p-5 hover:border-[var(--sage-deep)] transition-colors"
-            >
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#44502A]">
-                Published Knowledge
-              </div>
-              <div className="mt-1 font-serif text-3xl font-semibold text-[#2E381D]">
-                {publishedCount}
-              </div>
-              <div className="mt-1 text-xs text-[#44502A] inline-flex items-center gap-1">
-                <span>Live in public ledger</span>
-                <ArrowRight className="w-3 h-3" />
-              </div>
-            </button>
+            ))}
           </div>
-
-          <section className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-6 space-y-4">
-            <h3 className="font-serif text-xl font-semibold">
-              Simple End-to-End Pipeline
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-              {[
-                {
-                  step: "1. Documents",
-                  desc: "Connect Google Drive, import PDF/DOCX files, extract text & compress images.",
-                  tab: "documents" as AdminTabKey,
-                },
-                {
-                  step: "2. Segment & Extract",
-                  desc: "Split text into clinical segments and generate structured AI proposals.",
-                  tab: "extractions" as AdminTabKey,
-                },
-                {
-                  step: "3. Review & Approve",
-                  desc: "Edit proposals, verify source quotations, and publish new entries or merge.",
-                  tab: "review" as AdminTabKey,
-                },
-                {
-                  step: "4. Published Ledger",
-                  desc: "Manage live entries, images, and citations shown to public visitors.",
-                  tab: "repository" as AdminTabKey,
-                },
-              ].map((item) => (
-                <button
-                  key={item.step}
-                  type="button"
-                  onClick={() => setActiveTab(item.tab)}
-                  className="text-left rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4 space-y-1.5 hover:border-[var(--sage-deep)] transition-colors"
-                >
-                  <div className="font-semibold text-[var(--ink)]">
-                    {item.step}
-                  </div>
-                  <p className="text-[var(--ink-soft)] leading-relaxed">
-                    {item.desc}
-                  </p>
-                </button>
-              ))}
-            </div>
-          </section>
         </div>
       )}
 
-      {/* Section 2: Documents */}
-      {activeTab === "documents" && (
-        <DriveImportManager
-          session={session}
-          initialDocuments={sourceDocuments}
-        />
-      )}
-
-      {/* Section 3: Extracted Knowledge */}
-      {activeTab === "extractions" && (
-        <ExtractionResultsViewerClient
-          embedded
-          configured={session.configured}
-          documents={sourceDocuments}
-          initialJobs={extractionViewerData.recentJobs}
-          initialSelectedDocId={extractionViewerData.selectedDocId}
-          initialPayload={extractionViewerData.initialPayload}
-          initialLoadError={extractionViewerData.initialLoadError}
-        />
-      )}
-
-      {/* Section 4: Review & Approval */}
-      {activeTab === "review" && (
-        <ReviewDashboardClient
-          embedded
-          session={session}
-          availableEntries={mergeableEntries}
-        />
-      )}
-
-      {/* Section 5: Published Repository */}
-      {activeTab === "repository" && (
-        <StudioDashboardClient
-          embedded
-          entries={entries}
-          session={session}
-        />
-      )}
-
-      {/* Section 6: Access, Backups & Audit Trail */}
+      {/* Section 3: Access, Backups & Audit Trail */}
       {activeTab === "access" && (
         <div className="space-y-6">
           {/* Two-Role RBAC Overview */}
@@ -468,56 +256,23 @@ export function AdminConsoleClient({
             </div>
           </section>
 
-          {/* Database Seed & Backup Controls */}
+          {/* Compendium JSON Export */}
           <section className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <Database className="w-5 h-5 text-[var(--sage-deep)]" />
-              <h3 className="font-serif text-xl font-semibold">
-                Database Seeding &amp; JSON Backups
-              </h3>
-            </div>
+            <h3 className="font-serif text-xl font-semibold">
+              Compendium Backup Export
+            </h3>
             <p className="text-xs sm:text-sm text-[var(--ink-soft)]">
-              {dbEmpty
-                ? "Your Supabase entries table is currently empty (displaying seeded preview data). Click below to persist the 8 clinical monographs into Postgres."
-                : "Export all clinical protocols to JSON or import a backup archive."}
+              Download all compendium sections and articles as a JSON archive.
             </p>
-
-            <div className="flex flex-wrap gap-3">
-              <button
-                type="button"
-                disabled={isPending || !session.configured}
-                onClick={handleSeedDefaults}
-                className="inline-flex items-center gap-2 rounded-full bg-[var(--sage-deep)] text-white px-4 py-2 text-xs sm:text-sm font-medium hover:opacity-90 disabled:opacity-50"
-              >
-                <Database className="w-4 h-4" />
-                <span>Seed / Sync Default 8 Entries to Supabase</span>
-              </button>
-
+            <div>
               <button
                 type="button"
                 onClick={handleExportBackup}
-                className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-2 text-xs sm:text-sm font-medium hover:bg-[var(--paper-subtle)]"
+                className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-2 text-xs sm:text-sm font-medium hover:bg-[var(--paper-subtle)] cursor-pointer"
               >
                 <Download className="w-4 h-4" />
-                <span>Export Backup (.json)</span>
+                <span>Export Compendium Backup (.json)</span>
               </button>
-
-              <button
-                type="button"
-                disabled={isPending || !session.configured}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-2 text-xs sm:text-sm font-medium hover:bg-[var(--paper-subtle)] disabled:opacity-50"
-              >
-                <Upload className="w-4 h-4" />
-                <span>Import Backup (.json)</span>
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json"
-                onChange={handleImportFile}
-                className="hidden"
-              />
             </div>
           </section>
 

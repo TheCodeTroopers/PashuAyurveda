@@ -28,11 +28,34 @@ const ALLOWED_TAGS = new Set([
   "sup",
   "blockquote",
   "code",
+  "figure",
+  "figcaption",
+  "img",
 ]);
 
-const ALLOWED_ATTRS = new Set(["class", "style", "colspan", "rowspan"]);
+const ALLOWED_ATTRS = new Set([
+  "class",
+  "style",
+  "colspan",
+  "rowspan",
+  "src",
+  "alt",
+  "width",
+  "height",
+]);
 
-const VOID_TAGS = new Set(["br"]);
+const VOID_TAGS = new Set(["br", "img"]);
+
+function isSafeImageSrc(src: string): boolean {
+  const s = src.trim();
+  if (!s) return false;
+  if (s.startsWith("/images/")) return !s.includes("..");
+  if (/^https:\/\/[^\s"'<>]+$/i.test(s)) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * Strict allowlist-based HTML sanitizer for clinical monograph markup.
@@ -71,6 +94,17 @@ export function sanitizeClinicalHtml(html: string): string {
         const attrName = m[1].toLowerCase();
         const attrVal = m[2] ?? m[3] ?? m[4] ?? "";
         if (!ALLOWED_ATTRS.has(attrName)) continue;
+        // Validate image src strictly
+        if (attrName === "src") {
+          if (tag !== "img" || !isSafeImageSrc(attrVal)) continue;
+        }
+        // Only allow alt/width/height on img
+        if (
+          (attrName === "alt" || attrName === "width" || attrName === "height") &&
+          tag !== "img"
+        ) {
+          continue;
+        }
         // Block CSS expressions or url() injections in inline styles
         if (
           attrName === "style" &&
