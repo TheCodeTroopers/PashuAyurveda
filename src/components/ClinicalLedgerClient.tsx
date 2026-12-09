@@ -1,30 +1,34 @@
 "use client";
 
-import React, { useMemo, useRef, useState, useTransition } from "react";
+import React, { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Search,
   ArrowRight,
   Bookmark,
   PenLine,
-  BookOpen,
   Sprout,
   Filter,
-  Sparkles,
-  ChevronLeft,
-  ChevronRight,
+  ExternalLink,
 } from "lucide-react";
 import {
   AuthSessionState,
-  CATEGORY_LABELS,
   ClinicalEntry,
-  EntryCategory,
   canEditEntry,
 } from "@/lib/types";
-import { stripHtmlToText } from "@/lib/sanitize";
+import { sanitizeClinicalHtml, stripHtmlToText } from "@/lib/sanitize";
+import {
+  COMPENDIUM_SECTIONS,
+  classifyEntryToSection,
+  type CompendiumSectionId,
+} from "@/lib/sections";
+import {
+  EDITORIAL_PREFACE_ITEMS,
+  type EditorialPrefaceItem,
+} from "@/lib/editorial-preface";
 import { toggleBookmarkAction } from "@/app/actions";
 import { useToast } from "./ToastContext";
+import { useShellSearch } from "./SiteShell";
 
 interface ClinicalLedgerClientProps {
   entries: ClinicalEntry[];
@@ -34,81 +38,188 @@ interface ClinicalLedgerClientProps {
   dbSource: "supabase" | "seed-fallback";
 }
 
-const CATEGORIES: Array<"All" | EntryCategory> = [
-  "All",
-  "Fundamentals",
-  "Disease",
-  "Preventive Care",
+const AUTHORS = [
+  {
+    name: "Dr. Ravi K V",
+    role: "Assistant Professor\nSDM College of Ayurveda Hospital and Research Centre\nUdupi, Karnataka",
+  },
+  {
+    name: "Dr. Mamatha K V",
+    role: "Principal\nSDM College of Ayurveda Hospital and Research Centre\nUdupi, Karnataka",
+  },
+  {
+    name: "Dr. Bimal Kumar Chaduhary",
+    role: "Block Veterinary Officer,\nFARD Department,\nGovt of Odisha",
+  },
 ];
 
 const DOSHA_FILTERS = ["All", "Vata", "Pitta", "Kapha", "Rakta", "Agni / Ama"];
+
+type SectionItem =
+  | {
+      kind: "entry";
+      id: string;
+      title: string;
+      sectionId: CompendiumSectionId;
+      entry: ClinicalEntry;
+      searchText: string;
+    }
+  | {
+      kind: "editorial";
+      id: string;
+      title: string;
+      sectionId: "preface";
+      editorial: EditorialPrefaceItem;
+      searchText: string;
+    };
+
+function LazySanitizedHtml({ html }: { html: string }) {
+  const safeHtml = useMemo(() => sanitizeClinicalHtml(html), [html]);
+  return <div dangerouslySetInnerHTML={{ __html: safeHtml }} />;
+}
 
 export function ClinicalLedgerClient({
   entries,
   bookmarkedIds,
   session,
   herbCount,
-  dbSource,
 }: ClinicalLedgerClientProps) {
-  const [category, setCategory] = useState<"All" | EntryCategory>("All");
+  const [activeSectionId, setActiveSectionId] =
+    useState<CompendiumSectionId | null>(null);
   const [dosha, setDosha] = useState<string>("All");
-  const [query, setQuery] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-  const ledgerListRef = useRef<HTMLElement | null>(null);
+  const [openItems, setOpenItems] = useState<Record<string, boolean>>(() => ({
+    "editorial-preface-1": true,
+    "editorial-preface-2": true,
+  }));
   const [localBookmarks, setLocalBookmarks] = useState<string[]>(bookmarkedIds);
   const [isPending, startTransition] = useTransition();
   const { showToast } = useToast();
   const router = useRouter();
+  const { liveQuery, setLiveQuery, resetSignal } = useShellSearch();
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return entries.filter((e) => {
-      if (category !== "All" && e.category !== category) return false;
-      if (dosha !== "All" && !e.dosha_tags.includes(dosha)) return false;
-      if (!q) return true;
-      const inMeta =
-        e.title.toLowerCase().includes(q) ||
-        e.sanskrit_name.toLowerCase().includes(q) ||
-        e.summary.toLowerCase().includes(q) ||
-        e.dosha_tags.some((tag) => tag.toLowerCase().includes(q)) ||
-        e.species_tags.some((tag) => tag.toLowerCase().includes(q));
-      if (inMeta) return true;
-      return e.sections.some(
-        (s) =>
-          s.title.toLowerCase().includes(q) ||
-          stripHtmlToText(s.html).toLowerCase().includes(q)
-      );
-    });
-  }, [entries, category, dosha, query]);
+  // Reset to Dashboard when floating Home button is clicked
+  useEffect(() => {
+    if (resetSignal > 0) {
+      const t = window.setTimeout(() => {
+        setActiveSectionId(null);
+        setDosha("All");
+      }, 0);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+  }, [resetSignal]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const safePage = Math.min(currentPage, totalPages);
+  // Precompute section buckets and plain-text search index from live backend entries
+  const { sectionItemsMap, allItems } = useMemo(() => {
+    const map: Record<CompendiumSectionId, SectionItem[]> = {
+      preface: [],
+      siddhanta: [],
+      dravyaguna: [],
+      roga: [],
+      chikitsa: [],
+      aushadha: [],
+    };
 
-  const paginatedEntries = useMemo(
+    for (const entry of entries) {
+      const secId = classifyEntryToSection(entry);
+      const secText = entry.sections
+        .map((s) => `${s.title} ${stripHtmlToText(s.html)}`)
+        .join(" ");
+      const searchText = [
+        entry.title,
+        entry.sanskrit_name,
+        entry.summary,
+        entry.dosha_tags.join(" "),
+        entry.species_tags.join(" "),
+        secText,
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      map[secId].push({
+        kind: "entry",
+        id: entry.id,
+        title: entry.title,
+        sectionId: secId,
+        entry,
+        searchText,
+      });
+    }
+
+    // Editorial front-matter in Preface & Editor's Note (if not already provided by DB)
+    const existingPrefaceTitles = new Set(
+      map.preface.map((i) => i.title.trim().toLowerCase())
+    );
+    for (const ed of EDITORIAL_PREFACE_ITEMS) {
+      if (!existingPrefaceTitles.has(ed.title.trim().toLowerCase())) {
+        map.preface.push({
+          kind: "editorial",
+          id: ed.id,
+          title: ed.title,
+          sectionId: "preface",
+          editorial: ed,
+          searchText: `${ed.title} ${stripHtmlToText(ed.html)}`.toLowerCase(),
+        });
+      }
+    }
+
+    const flat: SectionItem[] = [];
+    for (const sec of COMPENDIUM_SECTIONS) {
+      flat.push(...map[sec.id]);
+    }
+
+    return { sectionItemsMap: map, allItems: flat };
+  }, [entries]);
+
+  const trimmedQuery = liveQuery.trim().toLowerCase();
+  const isSearching = Boolean(trimmedQuery);
+
+  const activeSection = useMemo(
     () =>
-      filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
-    [filtered, safePage, pageSize]
+      activeSectionId
+        ? COMPENDIUM_SECTIONS.find((s) => s.id === activeSectionId) ?? null
+        : null,
+    [activeSectionId]
   );
 
-  const pageNumbers = useMemo(() => {
-    if (totalPages <= 7) {
-      return Array.from({ length: totalPages }, (_, i) => i + 1);
-    }
-    const pages: Array<number | "ellipsis"> = [1];
-    const start = Math.max(2, safePage - 1);
-    const end = Math.min(totalPages - 1, safePage + 1);
-    if (start > 2) pages.push("ellipsis");
-    for (let p = start; p <= end; p += 1) pages.push(p);
-    if (end < totalPages - 1) pages.push("ellipsis");
-    pages.push(totalPages);
-    return pages;
-  }, [safePage, totalPages]);
+  const sectionLookup = useMemo(
+    () => new Map(COMPENDIUM_SECTIONS.map((s) => [s.id, s])),
+    []
+  );
 
-  const goToPage = (page: number) => {
-    const next = Math.max(1, Math.min(totalPages, page));
-    setCurrentPage(next);
-    ledgerListRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const visibleItems = useMemo(() => {
+    let base: SectionItem[];
+    if (isSearching) {
+      base = allItems.filter((item) => item.searchText.includes(trimmedQuery));
+    } else if (activeSectionId) {
+      base = sectionItemsMap[activeSectionId] ?? [];
+    } else {
+      return [];
+    }
+
+    if (dosha === "All") return base;
+    return base.filter(
+      (item) =>
+        item.kind === "entry" && item.entry.dosha_tags.includes(dosha)
+    );
+  }, [
+    isSearching,
+    allItems,
+    trimmedQuery,
+    activeSectionId,
+    sectionItemsMap,
+    dosha,
+  ]);
+
+  const activeAccentColor = isSearching
+    ? "#2f6b45"
+    : activeSection?.color ?? "#2f6b45";
+
+  const selectSection = (secId: CompendiumSectionId | null) => {
+    setActiveSectionId(secId);
+    setDosha("All");
+    if (liveQuery) setLiveQuery("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleBookmark = (e: React.MouseEvent, entry: ClinicalEntry) => {
@@ -146,346 +257,388 @@ export function ClinicalLedgerClient({
     });
   };
 
-  const categoryCounts = useMemo(() => {
-    const map: Record<string, number> = { All: entries.length };
-    for (const c of ["Fundamentals", "Disease", "Preventive Care"]) {
-      map[c] = entries.filter((e) => e.category === c).length;
-    }
-    return map;
-  }, [entries]);
+  const showDashboard = activeSectionId === null && !isSearching;
 
   return (
-    <div className="space-y-7">
-      {/* Editorial Hero Strip */}
-      <section className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-5 sm:p-7 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--sage)]/35 bg-[#EFF2E6] px-3 py-1 text-xs font-medium text-[var(--sage-deep)]">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Evidence-Aware Ethnoveterinary Compendium</span>
-              {dbSource === "seed-fallback" && (
-                <span className="opacity-75">&middot; Seeded Reference</span>
-              )}
-            </div>
-            <h2 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ink)]">
-              Clinical Reference Ledger
-            </h2>
-            <p className="text-sm text-[var(--ink-soft)] leading-relaxed">
-              Field-ready Pashu Ayurveda protocols pairing Nidana Panchaka diagnostics and classical Doshic staging with adult cattle &amp; calf herbal dosages.
-            </p>
-          </div>
+    <div
+      className="pa-wrap"
+      style={{ "--c": activeAccentColor } as React.CSSProperties}
+    >
+      {/* Left Sticky Section Navigation */}
+      <div className="pa-sidebar">
+        <nav aria-label="Sections" className="pa-nav-list">
+          <button
+            type="button"
+            className="pa-nav-btn"
+            style={{ "--c": "#2f6b45" } as React.CSSProperties}
+            aria-current={showDashboard ? "true" : undefined}
+            onClick={() => selectSection(null)}
+          >
+            Home
+          </button>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 shrink-0">
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3">
-              <div className="flex items-center gap-1.5 text-xs text-[var(--ink-soft)]">
-                <BookOpen className="w-3.5 h-3.5 text-[var(--ochre)]" />
-                <span>Protocols</span>
-              </div>
-              <div className="font-serif text-2xl font-semibold mt-0.5">
-                {entries.length}
-              </div>
-            </div>
-
-            <Link
-              href="/herbs"
-              className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 hover:border-[var(--sage)] transition-colors"
-            >
-              <div className="flex items-center gap-1.5 text-xs text-[var(--ink-soft)]">
-                <Sprout className="w-3.5 h-3.5 text-[var(--sage-deep)]" />
-                <span>Materia Medica</span>
-              </div>
-              <div className="font-serif text-2xl font-semibold mt-0.5 flex items-center gap-1">
-                {herbCount}
-                <ArrowRight className="w-3.5 h-3.5 opacity-45" />
-              </div>
-            </Link>
-
-            <div className="col-span-2 sm:col-span-1 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3">
-              <div className="text-xs text-[var(--ink-soft)]">Access Tier</div>
-              <div className="font-serif text-base font-semibold mt-1 capitalize text-[var(--sage-deep)]">
-                {session.role}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Filters & Inline Search */}
-      <section className="space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[var(--line)] pb-3">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
-            {CATEGORIES.map((cat) => {
-              const active = category === cat;
-              const label = cat === "All" ? "All entries" : CATEGORY_LABELS[cat];
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => {
-                    setCategory(cat);
-                    setCurrentPage(1);
-                  }}
-                  className={`inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                    active
-                      ? "bg-[var(--ink)] text-[var(--paper-raised)]"
-                      : "border border-[var(--line)] bg-[var(--paper-raised)] text-[var(--ink-soft)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  <span>{label}</span>
-                  <span
-                    className={`text-[11px] rounded-full px-1.5 py-0.2 ${
-                      active
-                        ? "bg-white/20 text-white"
-                        : "bg-[var(--paper-subtle)] text-[var(--ink-soft)]"
-                    }`}
-                  >
-                    {categoryCounts[cat] ?? 0}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="relative w-full md:w-72">
-            <Search className="w-4 h-4 text-[var(--ink-soft)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Filter by symptom, herb, Sanskrit..."
-              className="w-full rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] pl-9 pr-4 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-soft)]/70 focus:border-[var(--sage)] focus:outline-none"
-            />
-          </div>
-        </div>
-
-        {/* Dosha Axis Chips */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ink-soft)] mr-1">
-            <Filter className="w-3.5 h-3.5" />
-            Dosha / Axis:
-          </span>
-          {DOSHA_FILTERS.map((d) => {
-            const active = dosha === d;
+          {COMPENDIUM_SECTIONS.map((sec) => {
+            const count = sectionItemsMap[sec.id].length;
+            const current = activeSectionId === sec.id && !isSearching;
             return (
               <button
-                key={d}
+                key={sec.id}
                 type="button"
-                onClick={() => {
-                  setDosha(d);
-                  setCurrentPage(1);
-                }}
-                className={`rounded-full px-2.5 py-1 text-xs font-medium border transition-colors ${
-                  active
-                    ? "border-[var(--ochre)] bg-[#FBF2E4] text-[#8C5416]"
-                    : "border-[var(--line)] bg-transparent text-[var(--ink-soft)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
-                }`}
+                className="pa-nav-btn"
+                style={{ "--c": sec.color } as React.CSSProperties}
+                aria-current={current ? "true" : undefined}
+                onClick={() => selectSection(sec.id)}
               >
-                {d === "All" ? "All Doshas" : d}
+                {sec.name} ({count})
               </button>
             );
           })}
-        </div>
-      </section>
+        </nav>
+      </div>
 
-      {/* Ledger List */}
-      <section ref={ledgerListRef} className="space-y-4">
-        {filtered.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[var(--line-strong)] bg-[var(--paper-raised)]/60 py-14 px-6 text-center">
-            <p className="text-sm text-[var(--ink-soft)] italic">
-              No clinical protocols match your current filters.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setCategory("All");
-                setDosha("All");
-                setQuery("");
-                setCurrentPage(1);
-              }}
-              className="mt-3 rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] px-4 py-1.5 text-xs font-medium hover:bg-[var(--paper-subtle)]"
-            >
-              Reset filters
-            </button>
-          </div>
+      {/* Right Content Area */}
+      <main>
+        {showDashboard ? (
+          <>
+            <div className="pa-bar">
+              <h2>Dashboard</h2>
+            </div>
+
+            <div className="pa-welcome">
+              <h3>Welcome to Pashu Ayurveda</h3>
+              <p>
+                Principles, drugs, diseases and formulations for the care of
+                animals
+              </p>
+            </div>
+
+            <div className="pa-grid">
+              {COMPENDIUM_SECTIONS.map((sec) => {
+                const count = sectionItemsMap[sec.id].length;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    className="pa-section-card"
+                    style={{ "--c": sec.color } as React.CSSProperties}
+                    onClick={() => selectSection(sec.id)}
+                  >
+                    <span className="pa-tw">
+                      <span className={`pa-thumb ${sec.cssClass}`} />
+                      <span className="pa-num">{count}</span>
+                    </span>
+                    <span className="pa-nm">{sec.name}</span>
+                    <span className="pa-sub">
+                      {count === 1 ? "topic" : "topics"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <section className="pa-authors">
+              <h3>Authors</h3>
+              <div className="pa-authors-grid">
+                {AUTHORS.map((author) => (
+                  <article key={author.name}>
+                    <h4>{author.name}</h4>
+                    <p>{author.role}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
+          </>
         ) : (
           <>
-            <div className="grid grid-cols-1 gap-3">
-              {paginatedEntries.map((entry) => {
-              const isBookmarked = localBookmarks.includes(entry.id);
-              const editable = canEditEntry(session.role, entry);
+            {/* Section Banner or Search Results Header */}
+            <div
+              className={`pa-bar ${
+                isSearching
+                  ? ""
+                  : `hero-bar ${activeSection?.cssClass ?? "i-sid"}`
+              }`}
+            >
+              <h2>
+                {isSearching
+                  ? `Search results (${visibleItems.length})`
+                  : activeSection?.name}
+              </h2>
 
-              return (
-                <Link
-                  key={entry.id}
-                  href={`/entries/${entry.slug}`}
-                  className="group rounded-2xl border border-[var(--line)] bg-[var(--paper-raised)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-4 hover:border-[var(--line-strong)] hover:shadow-sm transition-all"
-                >
-                  <div className="flex items-start gap-4 flex-1 min-w-0">
-                    <div className="w-12 h-12 rounded-xl border border-[var(--line-strong)] bg-[var(--paper)] flex items-center justify-center text-2xl shrink-0 group-hover:scale-105 transition-transform">
-                      {entry.icon}
-                    </div>
-                    <div className="flex-1 min-w-0 space-y-1.5">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-serif text-lg font-semibold text-[var(--ink)] group-hover:text-[var(--sage-deep)] transition-colors">
-                          {entry.title}
-                        </h3>
-                        {entry.sanskrit_name && (
-                          <span className="text-xs font-medium text-[var(--ochre)]">
-                            {entry.sanskrit_name}
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-sm text-[var(--ink-soft)] line-clamp-2 leading-relaxed">
-                        {entry.summary}
-                      </p>
-
-                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                        <span className="rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]">
-                          {entry.category}
-                        </span>
-                        {entry.dosha_tags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded-full border border-[#6E7A4C]/30 bg-[#EFF2E6] px-2 py-0.5 text-[11px] text-[#43502D]"
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                        <span className="text-[11px] text-[var(--ink-soft)] ml-1">
-                          &middot; {entry.sections.length} sections
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--line)]">
-                    {editable && (
-                      <button
-                        type="button"
-                        onClick={(ev) => {
-                          ev.preventDefault();
-                          ev.stopPropagation();
-                          router.push(`/studio/${entry.id}/edit`);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-1.5 text-xs font-medium text-[var(--ink-soft)] hover:border-[var(--ink)] hover:text-[var(--ink)]"
-                      >
-                        <PenLine className="w-3 h-3" />
-                        <span>Edit</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={isPending}
-                      onClick={(ev) => handleBookmark(ev, entry)}
-                      aria-label={
-                        isBookmarked ? "Remove bookmark" : "Bookmark protocol"
-                      }
-                      className={`rounded-full border p-2 transition-colors ${
-                        isBookmarked
-                          ? "border-[var(--ochre)] bg-[#FBF2E4] text-[var(--ochre)]"
-                          : "border-[var(--line)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
-                      }`}
-                    >
-                      <Bookmark
-                        className={`w-4 h-4 ${isBookmarked ? "fill-current" : ""}`}
-                      />
-                    </button>
-
-                    <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[var(--paper)] text-[var(--ink-soft)] group-hover:bg-[var(--ink)] group-hover:text-[var(--paper-raised)] transition-colors">
-                      <ArrowRight className="w-4 h-4" />
-                    </span>
-                  </div>
-                </Link>
-              );
-            })}
-            </div>
-
-            {/* Pagination Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--paper-raised)] px-4 py-3 text-xs text-[var(--ink-soft)]">
-              <div>
-                Showing{" "}
-                <strong className="text-[var(--ink)]">
-                  {(safePage - 1) * pageSize + 1}&ndash;
-                  {Math.min(safePage * pageSize, filtered.length)}
-                </strong>{" "}
-                of <strong className="text-[var(--ink)]">{filtered.length}</strong>{" "}
-                clinical protocols
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex items-center gap-1.5">
-                  <span>Per page:</span>
-                  <select
-                    aria-label="Clinical protocols per page"
-                    value={pageSize}
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
-                      setCurrentPage(1);
-                    }}
-                    className="rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-2 py-1 text-xs text-[var(--ink)]"
-                  >
-                    <option value={10}>10</option>
-                    <option value={20}>20</option>
-                    <option value={50}>50</option>
-                  </select>
-                </label>
-
+              {isSearching && (
                 <button
                   type="button"
-                  disabled={safePage <= 1}
-                  onClick={() => goToPage(safePage - 1)}
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-subtle)] disabled:opacity-45"
+                  onClick={() => setLiveQuery("")}
+                  className="pa-pill-btn text-xs"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  <span>Previous</span>
+                  Clear search
                 </button>
+              )}
 
-                <div className="flex items-center gap-1">
-                  {pageNumbers.map((item, idx) =>
-                    item === "ellipsis" ? (
-                      <span
-                        key={`ellipsis-${idx}`}
-                        className="px-1.5 text-[var(--ink-soft)]"
-                      >
-                        &hellip;
-                      </span>
-                    ) : (
+              {!isSearching && activeSectionId === "dravyaguna" && (
+                <Link href="/herbs" className="pa-pill-btn text-xs">
+                  <Sprout className="w-3.5 h-3.5 text-[var(--forest2)]" />
+                  <span>A–Z Herb Index ({herbCount})</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
+            </div>
+
+            {/* Subtle Dosha filter bar for clinical sections */}
+            {(isSearching || activeSectionId !== "preface") && (
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--muted)] mr-1">
+                    <Filter className="w-3.5 h-3.5" />
+                    Dosha / Axis:
+                  </span>
+                  {DOSHA_FILTERS.map((d) => {
+                    const active = dosha === d;
+                    return (
                       <button
-                        key={item}
+                        key={d}
                         type="button"
-                        onClick={() => goToPage(item)}
-                        aria-current={item === safePage ? "page" : undefined}
-                        className={`min-w-7 rounded-full px-2 py-1 text-xs font-medium transition-colors ${
-                          item === safePage
-                            ? "bg-[var(--ink)] text-[var(--paper-raised)]"
-                            : "border border-[var(--line)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
+                        onClick={() => setDosha(d)}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium border transition-colors cursor-pointer ${
+                          active
+                            ? "border-[var(--gold)] bg-[var(--gold)]/20 text-[var(--ink)] font-semibold"
+                            : "border-[var(--line)] bg-[var(--card)] text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
                         }`}
                       >
-                        {item}
+                        {d === "All" ? "All Doshas" : d}
                       </button>
-                    )
-                  )}
+                    );
+                  })}
                 </div>
 
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages}
-                  onClick={() => goToPage(safePage + 1)}
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-subtle)] disabled:opacity-45"
-                >
-                  <span>Next</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
+                <span className="text-xs text-[var(--muted)]">
+                  {visibleItems.length}{" "}
+                  {visibleItems.length === 1 ? "topic" : "topics"}
+                </span>
               </div>
-            </div>
+            )}
+
+            {/* Expandable Entries List (exact zip <details> accordion UX) */}
+            {visibleItems.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[var(--line-strong)] bg-[var(--card)] p-10 text-center space-y-3">
+                <p className="text-sm text-[var(--muted)] italic">
+                  {isSearching
+                    ? "Nothing matches. Try another word or clear the Dosha filter."
+                    : "No topics available in this section yet."}
+                </p>
+                <div className="flex justify-center gap-2">
+                  {dosha !== "All" && (
+                    <button
+                      type="button"
+                      onClick={() => setDosha("All")}
+                      className="pa-pill-btn text-xs"
+                    >
+                      Reset Dosha filter
+                    </button>
+                  )}
+                  {isSearching && (
+                    <button
+                      type="button"
+                      onClick={() => setLiveQuery("")}
+                      className="pa-pill-btn text-xs"
+                    >
+                      Back to sections
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div>
+                {visibleItems.map((item) => {
+                  const secMeta = sectionLookup.get(item.sectionId);
+                  const itemColor = secMeta?.color ?? activeAccentColor;
+                  const isOpen = Boolean(openItems[item.id]);
+
+                  if (item.kind === "editorial") {
+                    return (
+                      <details
+                        key={item.id}
+                        open={isOpen}
+                        onToggle={(e) => {
+                          const nextOpen = (e.currentTarget as HTMLDetailsElement)
+                            .open;
+                          setOpenItems((prev) => ({
+                            ...prev,
+                            [item.id]: nextOpen,
+                          }));
+                        }}
+                        className="pa-details"
+                        style={{ "--c": itemColor } as React.CSSProperties}
+                      >
+                        <summary>{item.title}</summary>
+                        {isOpen && (
+                          <div className="pa-body">
+                            <LazySanitizedHtml html={item.editorial.html} />
+                          </div>
+                        )}
+                      </details>
+                    );
+                  }
+
+                  const entry = item.entry;
+                  const isBookmarked = localBookmarks.includes(entry.id);
+                  const editable = canEditEntry(session.role, entry);
+
+                  return (
+                    <details
+                      key={entry.id}
+                      open={isOpen}
+                      onToggle={(e) => {
+                        const nextOpen = (e.currentTarget as HTMLDetailsElement)
+                          .open;
+                        setOpenItems((prev) => ({
+                          ...prev,
+                          [item.id]: nextOpen,
+                        }));
+                      }}
+                      className="pa-details"
+                      style={{ "--c": itemColor } as React.CSSProperties}
+                    >
+                      <summary>
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 flex-1 min-w-0">
+                          <span className="font-serif text-[var(--ink)]">
+                            {entry.title}
+                          </span>
+                          <span className="flex items-center gap-2 flex-wrap">
+                            {entry.sanskrit_name && (
+                              <span className="text-xs font-sans text-[var(--muted)] italic">
+                                {entry.sanskrit_name}
+                              </span>
+                            )}
+                            {isSearching && secMeta && (
+                              <span
+                                className="rounded-full px-2 py-0.5 text-[10px] font-sans font-semibold text-white"
+                                style={{ backgroundColor: secMeta.color }}
+                              >
+                                {secMeta.name.split(" (")[0]}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      </summary>
+
+                      {isOpen && (
+                        <div className="pa-body">
+                          {/* Clinical tags & summary callout */}
+                          {(entry.summary ||
+                            entry.dosha_tags.length > 0 ||
+                            entry.species_tags.length > 0) && (
+                            <div className="mb-4 pb-3 border-b border-[var(--line)] space-y-2">
+                              {entry.summary && (
+                                <p className="text-sm text-[var(--muted)] m-0">
+                                  {entry.summary}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {entry.dosha_tags.map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="rounded-full border border-[var(--line)] bg-[var(--bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink)]"
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                                {entry.species_tags.map((sp) => (
+                                  <span
+                                    key={sp}
+                                    className="rounded-full border border-[var(--line)] px-2.5 py-0.5 text-[11px] text-[var(--muted)]"
+                                  >
+                                    {sp}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* All extracted & curated sections from backend */}
+                          {entry.sections.map((sec, sIdx) => {
+                            const showHeading =
+                              entry.sections.length > 1 ||
+                              (!sec.title.endsWith("Extracted Details") &&
+                                sec.title.toLowerCase() !==
+                                  entry.title.toLowerCase());
+                            return (
+                              <div key={`${entry.id}-sec-${sIdx}`}>
+                                {showHeading && <h4>{sec.title}</h4>}
+                                <LazySanitizedHtml html={sec.html} />
+                              </div>
+                            );
+                          })}
+
+                          {/* Attached clinical images */}
+                          {entry.images.length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 my-4">
+                              {entry.images.map((img, iIdx) => (
+                                <figure key={`${img.url}-${iIdx}`} className="m-0">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={img.url}
+                                    alt={img.caption || entry.title}
+                                  />
+                                  {img.caption && (
+                                    <figcaption className="text-xs text-center text-[var(--muted)] mt-1">
+                                      {img.caption}
+                                    </figcaption>
+                                  )}
+                                </figure>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Action strip preserving monograph link, bookmark & studio edit */}
+                          <div className="mt-5 pt-3 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Link
+                                href={`/entries/${entry.slug}`}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--ink)] transition-colors"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>Full Monograph &amp; Citations</span>
+                              </Link>
+
+                              {editable && (
+                                <Link
+                                  href={`/studio/${entry.id}/edit`}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)] transition-colors"
+                                >
+                                  <PenLine className="w-3.5 h-3.5" />
+                                  <span>Edit</span>
+                                </Link>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={(ev) => handleBookmark(ev, entry)}
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                                isBookmarked
+                                  ? "border-[var(--gold)] bg-[var(--gold)]/15 text-[var(--ink)]"
+                                  : "border-[var(--line)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--ink)]"
+                              }`}
+                            >
+                              <Bookmark
+                                className={`w-3.5 h-3.5 ${
+                                  isBookmarked ? "fill-current text-[var(--gold)]" : ""
+                                }`}
+                              />
+                              <span>{isBookmarked ? "Saved" : "Save"}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </details>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
-      </section>
+      </main>
     </div>
   );
 }

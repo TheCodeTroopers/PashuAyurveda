@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -99,10 +99,13 @@ export function ExtractionResultsViewerClient({
   initialLoadError,
   embedded = false,
 }: ExtractionResultsViewerClientProps) {
+  const needsInitialLoad = Boolean(
+    configured && initialSelectedDocId && !initialPayload && !initialLoadError
+  );
   const [selectedDocId, setSelectedDocId] = useState<string>(
     initialSelectedDocId ?? ""
   );
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(needsInitialLoad);
   const [error, setError] = useState<string | null>(initialLoadError);
   const [payload, setPayload] = useState<ProposalsApiResponse | null>(
     initialPayload
@@ -114,46 +117,91 @@ export function ExtractionResultsViewerClient({
     [documents]
   );
 
-  const loadDocumentProposals = async (docId: string) => {
-    setSelectedDocId(docId);
-    if (!configured || !docId) {
-      setPayload(null);
-      return;
-    }
+  const mergeJobsIntoList = useCallback((incoming: AIExtractionJob[]) => {
+    setJobsList((prev) => {
+      const byId = new Map(prev.map((j) => [j.id, j]));
+      for (const j of incoming) {
+        byId.set(j.id, j);
+      }
+      return Array.from(byId.values()).sort((a, b) =>
+        b.created_at.localeCompare(a.created_at)
+      );
+    });
+  }, []);
 
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/drive/documents/${docId}/proposals`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Failed to load AI extraction results.");
+  const loadDocumentProposals = useCallback(
+    async (docId: string) => {
+      setSelectedDocId(docId);
+      if (!configured || !docId) {
         setPayload(null);
         return;
       }
-      const parsed = data as ProposalsApiResponse;
-      setPayload(parsed);
 
-      if (Array.isArray(parsed.jobs) && parsed.jobs.length > 0) {
-        setJobsList((prev) => {
-          const byId = new Map(prev.map((j) => [j.id, j]));
-          for (const j of parsed.jobs) {
-            byId.set(j.id, j);
-          }
-          return Array.from(byId.values()).sort((a, b) =>
-            b.created_at.localeCompare(a.created_at)
-          );
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/drive/documents/${docId}/proposals`, {
+          cache: "no-store",
         });
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.error ?? "Failed to load AI extraction results.");
+          setPayload(null);
+          return;
+        }
+        const parsed = data as ProposalsApiResponse;
+        setPayload(parsed);
+
+        if (Array.isArray(parsed.jobs) && parsed.jobs.length > 0) {
+          mergeJobsIntoList(parsed.jobs);
+        }
+      } catch {
+        setError("Network error while fetching staged extraction proposals.");
+        setPayload(null);
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setError("Network error while fetching staged extraction proposals.");
-      setPayload(null);
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [configured, mergeJobsIntoList]
+  );
+
+  useEffect(() => {
+    if (!needsInitialLoad || !initialSelectedDocId) return;
+    let active = true;
+    void fetch(`/api/drive/documents/${initialSelectedDocId}/proposals`, {
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        return { ok: res.ok, data };
+      })
+      .then(({ ok, data }) => {
+        if (!active) return;
+        if (!ok) {
+          setError(data?.error ?? "Failed to load AI extraction results.");
+          setPayload(null);
+          return;
+        }
+        const parsed = data as ProposalsApiResponse;
+        setError(null);
+        setPayload(parsed);
+        if (Array.isArray(parsed.jobs) && parsed.jobs.length > 0) {
+          mergeJobsIntoList(parsed.jobs);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setError("Network error while fetching staged extraction proposals.");
+        setPayload(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [initialSelectedDocId, mergeJobsIntoList, needsInitialLoad]);
 
   const groupedProposals = useMemo(() => {
     const proposals = payload?.proposals ?? [];

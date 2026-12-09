@@ -7,8 +7,10 @@ import { ClinicalLedgerClient } from "@/components/ClinicalLedgerClient";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const session = await getServerSessionState();
-  const { entries, source } = await listEntries({ includeNonPublished: false });
+  const [session, { entries, source }] = await Promise.all([
+    getServerSessionState(),
+    listEntries({ includeNonPublished: false }),
+  ]);
   const bookmarkedIds = await getUserBookmarkIds(session.user?.id ?? null);
   const herbs = buildHerbIndex(entries);
 

@@ -1,4 +1,5 @@
 import { createServerSupabaseClient } from "./supabase/server";
+import { createServiceRoleSupabaseClient } from "./supabase/admin";
 import { isSupabaseConfigured } from "./supabase/config";
 import { SEED_ENTRIES } from "./seed-data";
 import {
@@ -9,6 +10,7 @@ import {
   type EntryImage,
   type EntrySection,
   type EntryStatus,
+  type KnowledgeCategory,
   type PublicEntrySourceCitation,
   type SourceDocument,
   type UserProfile,
@@ -118,8 +120,45 @@ export async function listEntries(options?: {
     return { entries: [], source: "supabase", dbEmpty: false };
   }
 
+  const normalizedEntries = (data as RawEntryRow[]).map(normalizeEntry);
+
+  // Enrich published entries with their linked staged knowledge_category (used to
+  // organize entries into Siddhanta / Dravyaguna / Roga / Chikitsa / Aushadha Yoga).
+  try {
+    const metaClient = createServiceRoleSupabaseClient() ?? supabase;
+    const { data: stagedLinks } = await metaClient
+      .from("staged_entries")
+      .select("published_entry_id, knowledge_category")
+      .not("published_entry_id", "is", null)
+      .not("knowledge_category", "is", null);
+
+    if (Array.isArray(stagedLinks) && stagedLinks.length > 0) {
+      const kcMap = new Map<string, Set<KnowledgeCategory>>();
+      for (const row of stagedLinks as Array<{
+        published_entry_id: string | null;
+        knowledge_category: KnowledgeCategory | null;
+      }>) {
+        if (!row.published_entry_id || !row.knowledge_category) continue;
+        let set = kcMap.get(row.published_entry_id);
+        if (!set) {
+          set = new Set<KnowledgeCategory>();
+          kcMap.set(row.published_entry_id, set);
+        }
+        set.add(row.knowledge_category);
+      }
+      for (const entry of normalizedEntries) {
+        const kcs = kcMap.get(entry.id);
+        if (kcs && kcs.size > 0) {
+          entry.knowledge_categories = Array.from(kcs);
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: classification falls back cleanly to entry.category when metadata is unavailable.
+  }
+
   return {
-    entries: (data as RawEntryRow[]).map(normalizeEntry),
+    entries: normalizedEntries,
     source: "supabase",
     dbEmpty: false,
   };

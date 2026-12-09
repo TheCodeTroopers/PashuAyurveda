@@ -7,27 +7,22 @@ export interface ExtractionViewerInitialData {
   selectedDocId: string | null;
   recentJobs: AIExtractionJob[];
   initialPayload: ProposalsApiResponse | null;
+  initialProposalCount?: number;
   initialLoadError: string | null;
 }
 
-export async function loadExtractionViewerInitialData(
-  configured: boolean,
-  sourceDocuments: SourceDocument[],
-  requestedDocId?: string
-): Promise<ExtractionViewerInitialData> {
-  const selectedDocId = requestedDocId ?? sourceDocuments[0]?.id ?? null;
-  let recentJobs: AIExtractionJob[] = [];
-  let initialPayload: ProposalsApiResponse | null = null;
-  let initialLoadError: string | null = null;
-
+export async function loadRecentAIJobs(configured: boolean): Promise<{
+  recentJobs: AIExtractionJob[];
+  error: string | null;
+}> {
   if (!configured) {
-    return { selectedDocId, recentJobs, initialPayload, initialLoadError };
+    return { recentJobs: [], error: null };
   }
 
   const db =
     createServiceRoleSupabaseClient() ?? (await createServerSupabaseClient());
   if (!db) {
-    return { selectedDocId, recentJobs, initialPayload, initialLoadError };
+    return { recentJobs: [], error: null };
   }
 
   const { data, error } = await db
@@ -37,14 +32,98 @@ export async function loadExtractionViewerInitialData(
     .limit(40);
 
   if (error) {
-    initialLoadError = error.message;
-  } else {
-    recentJobs = (data ?? []) as AIExtractionJob[];
+    return { recentJobs: [], error: error.message };
+  }
+
+  return { recentJobs: (data ?? []) as AIExtractionJob[], error: null };
+}
+
+export async function loadExtractionViewerInitialData(
+  configured: boolean,
+  sourceDocuments: SourceDocument[],
+  requestedDocId?: string,
+  options?: {
+    deferPayload?: boolean;
+    preloadedRecentJobs?: { recentJobs: AIExtractionJob[]; error: string | null };
+  }
+): Promise<ExtractionViewerInitialData> {
+  const selectedDocId = requestedDocId ?? sourceDocuments[0]?.id ?? null;
+  const deferPayload = options?.deferPayload ?? false;
+  let recentJobs: AIExtractionJob[] = options?.preloadedRecentJobs?.recentJobs ?? [];
+  let initialPayload: ProposalsApiResponse | null = null;
+  let initialProposalCount: number | undefined;
+  let initialLoadError: string | null = options?.preloadedRecentJobs?.error ?? null;
+
+  if (!configured) {
+    return {
+      selectedDocId,
+      recentJobs,
+      initialPayload,
+      initialProposalCount,
+      initialLoadError,
+    };
+  }
+
+  const db =
+    createServiceRoleSupabaseClient() ?? (await createServerSupabaseClient());
+  if (!db) {
+    return {
+      selectedDocId,
+      recentJobs,
+      initialPayload,
+      initialProposalCount,
+      initialLoadError,
+    };
   }
 
   const selectedDoc = sourceDocuments.find((d) => d.id === selectedDocId);
+
+  if (deferPayload) {
+    const [jobsResult, countResult] = await Promise.all([
+      options?.preloadedRecentJobs
+        ? Promise.resolve(options.preloadedRecentJobs)
+        : loadRecentAIJobs(configured),
+      selectedDoc
+        ? db
+            .from("staged_entries")
+            .select("id", { count: "exact", head: true })
+            .eq("source_document_id", selectedDoc.id)
+        : Promise.resolve({ count: 0, error: null }),
+    ]);
+
+    recentJobs = jobsResult.recentJobs;
+    if (jobsResult.error) {
+      initialLoadError = jobsResult.error;
+    }
+    if (!countResult.error && typeof countResult.count === "number") {
+      initialProposalCount = countResult.count;
+    }
+
+    return {
+      selectedDocId,
+      recentJobs,
+      initialPayload: null,
+      initialProposalCount,
+      initialLoadError,
+    };
+  }
+
+  if (!options?.preloadedRecentJobs) {
+    const jobsResult = await loadRecentAIJobs(configured);
+    recentJobs = jobsResult.recentJobs;
+    if (jobsResult.error) {
+      initialLoadError = jobsResult.error;
+    }
+  }
+
   if (!selectedDoc) {
-    return { selectedDocId, recentJobs, initialPayload, initialLoadError };
+    return {
+      selectedDocId,
+      recentJobs,
+      initialPayload,
+      initialProposalCount,
+      initialLoadError,
+    };
   }
 
   const [{ data: docJobs }, { data: proposals, error: propErr }] =

@@ -7,8 +7,10 @@ import { MateriaMedicaClient } from "@/components/MateriaMedicaClient";
 export const dynamic = "force-dynamic";
 
 export default async function HerbsPage() {
-  const session = await getServerSessionState();
-  const { entries } = await listEntries({ includeNonPublished: false });
+  const [session, { entries }] = await Promise.all([
+    getServerSessionState(),
+    listEntries({ includeNonPublished: false }),
+  ]);
   const herbs = buildHerbIndex(entries);
 
   return (

@@ -53,6 +53,7 @@ export interface ClinicalEntry {
   sort_order: number;
   created_at: string;
   updated_at: string;
+  knowledge_categories?: KnowledgeCategory[];
 }
 
 export interface UserProfile {

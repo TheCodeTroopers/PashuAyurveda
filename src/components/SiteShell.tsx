@@ -1,17 +1,16 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
-  BookOpen,
   Sprout,
   Bookmark,
   ShieldCheck,
   Search,
   UserCheck,
   Lock,
-  Menu,
+  Loader2,
   X,
 } from "lucide-react";
 import {
@@ -22,6 +21,24 @@ import {
 } from "@/lib/types";
 import { AuthModal } from "./AuthModal";
 import { CommandSearchModal } from "./CommandSearchModal";
+
+interface ShellSearchContextValue {
+  liveQuery: string;
+  setLiveQuery: (q: string) => void;
+  resetSignal: number;
+  triggerHomeReset: () => void;
+}
+
+const ShellSearchContext = createContext<ShellSearchContextValue>({
+  liveQuery: "",
+  setLiveQuery: () => {},
+  resetSignal: 0,
+  triggerHomeReset: () => {},
+});
+
+export function useShellSearch() {
+  return useContext(ShellSearchContext);
+}
 
 interface SiteShellProps {
   session: AuthSessionState;
@@ -35,9 +52,19 @@ export function SiteShell({
   children,
 }: SiteShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const isHome = pathname === "/";
+
   const [authOpen, setAuthOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+  const [liveQuery, setLiveQuery] = useState("");
+  const [resetSignal, setResetSignal] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPendingHref(null), 0);
+    return () => window.clearTimeout(timer);
+  }, [pathname]);
 
   useEffect(() => {
     if (!session.user && typeof window !== "undefined") {
@@ -61,14 +88,13 @@ export function SiteShell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const triggerHomeReset = () => {
+    setLiveQuery("");
+    setResetSignal((n) => n + 1);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const navItems = [
-    {
-      href: "/",
-      label: "Clinical Ledger",
-      icon: BookOpen,
-      show: true,
-      match: (p: string) => p === "/" || p.startsWith("/entries"),
-    },
     {
       href: "/herbs",
       label: "Materia Medica",
@@ -98,71 +124,144 @@ export function SiteShell({
   const roleMeta = ROLE_META[session.role];
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="no-print sticky top-0 z-30 border-b border-[var(--line-strong)] bg-[var(--paper)]/92 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="flex items-center justify-between gap-4 py-3.5">
-            <Link href="/" className="flex items-center gap-3 group min-w-0">
-              <div className="w-10 h-10 rounded-full border-[1.5px] border-[var(--ink)] bg-[var(--paper-raised)] flex items-center justify-center text-lg shadow-xs group-hover:scale-105 transition-transform shrink-0">
-                🌿
-              </div>
-              <div className="min-w-0">
-                <h1 className="font-serif text-lg sm:text-xl font-semibold tracking-tight leading-none text-[var(--ink)] truncate">
-                  Pashu Ayurveda
-                </h1>
-                <p className="text-xs italic text-[var(--ink-soft)] mt-1 truncate">
-                  A working clinical reference &middot; Dr. Ravi Bhat
-                </p>
-              </div>
-            </Link>
+    <ShellSearchContext.Provider
+      value={{ liveQuery, setLiveQuery, resetSignal, triggerHomeReset }}
+    >
+      <div className="min-h-screen flex flex-col">
+        {/* Hero Banner & Institutional Logos (Exact Zip UI) */}
+        <div className="pa-brand no-print">
+          <div>
+            <h1>Pashu Ayurveda Prabodhana</h1>
+            <p className="pa-subtitle">पशु आयुर्वेद प्रबोधन</p>
+          </div>
+          <div className="pa-strip">
+            <figure>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/images/logo-moe.svg"
+                alt="Ministry of Education, Government of India"
+              />
+              <figcaption>Ministry of Education</figcaption>
+            </figure>
+            <figure>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/images/logo-iks.jpg"
+                alt="Indian Knowledge Systems"
+              />
+              <figcaption>Indian Knowledge Systems</figcaption>
+            </figure>
+            <figure>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/images/logo-sdm.jpg"
+                alt="SDM College of Ayurveda, Udupi"
+              />
+              <figcaption>SDM College of Ayurveda, Udupi</figcaption>
+            </figure>
+          </div>
+        </div>
 
-            <nav className="hidden lg:flex items-center gap-1">
+        {/* Sticky Pill Toolbar */}
+        <header className="pa-toolbar no-print">
+          <div className="flex flex-wrap items-center gap-2 w-full">
+            {isHome ? (
+              <div className="relative flex-1 min-w-[180px] flex items-center">
+                <input
+                  id="search"
+                  type="search"
+                  value={liveQuery}
+                  onChange={(e) => setLiveQuery(e.target.value)}
+                  placeholder="Search all sections"
+                  aria-label="Search all sections"
+                  className="pa-search-input w-full"
+                />
+                {liveQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setLiveQuery("")}
+                    aria-label="Clear search"
+                    className="absolute right-2 rounded-full p-1 text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                className="pa-search-input flex items-center justify-between text-left text-sm text-[var(--muted)] cursor-pointer"
+                title="Search protocols & herbs (Ctrl+K)"
+              >
+                <span>Search all sections...</span>
+                <kbd className="hidden md:inline-block rounded border border-[var(--line)] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!isHome && (
+                <Link
+                  href="/"
+                  onClick={() => setPendingHref("/")}
+                  className="pa-pill-btn text-xs sm:text-sm"
+                >
+                  {pendingHref === "/" ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : null}
+                  <span>Home</span>
+                </Link>
+              )}
+
+              {isHome && (
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(true)}
+                  className="pa-pill-btn text-xs hidden sm:inline-flex"
+                  title="Quick jump search (Ctrl+K)"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">⌘K</span>
+                </button>
+              )}
+
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = item.match(pathname);
+                const isNavigating = pendingHref === item.href;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                      active
-                        ? "bg-[var(--ink)] text-[var(--paper-raised)]"
-                        : "text-[var(--ink-soft)] hover:text-[var(--ink)] hover:bg-[var(--paper-subtle)]"
-                    }`}
+                    onClick={() => {
+                      if (item.href !== pathname) {
+                        setPendingHref(item.href);
+                      }
+                    }}
+                    className={`pa-pill-btn text-xs sm:text-sm ${
+                      active ? "active" : ""
+                    } ${isNavigating ? "opacity-80" : ""}`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{item.label}</span>
+                    {isNavigating ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Icon className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">{item.label}</span>
                   </Link>
                 );
               })}
-            </nav>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setSearchOpen(true)}
-                className="inline-flex items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] px-3 py-1.5 text-xs sm:text-sm text-[var(--ink-soft)] hover:border-[var(--ink)] hover:text-[var(--ink)] transition-colors"
-                title="Search protocols & herbs (Ctrl+K)"
-              >
-                <Search className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Search</span>
-                <kbd className="hidden md:inline-block rounded border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--ink-soft)]">
-                  ⌘K
-                </kbd>
-              </button>
 
               <button
                 type="button"
                 onClick={() => setAuthOpen(true)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  session.user && (session.role !== "user" || !session.isDemoPreview)
-                    ? roleMeta.badgeClass
-                    : "border-[var(--line-strong)] bg-[var(--paper-raised)] text-[var(--ink)] hover:bg-[var(--paper-subtle)]"
-                }`}
+                className="pa-pill-btn text-xs sm:text-sm"
                 title="Account & RBAC Role"
               >
                 {session.user ? (
-                  <UserCheck className="w-3.5 h-3.5" />
+                  <UserCheck className="w-3.5 h-3.5 text-[var(--forest2)]" />
                 ) : (
                   <Lock className="w-3.5 h-3.5" />
                 )}
@@ -174,73 +273,63 @@ export function SiteShell({
                       : "Sign In"}
                 </span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen((v) => !v)}
-                className="lg:hidden rounded-full border border-[var(--line-strong)] bg-[var(--paper-raised)] p-2 text-[var(--ink)]"
-                aria-label="Toggle navigation"
-              >
-                {mobileMenuOpen ? (
-                  <X className="w-4 h-4" />
-                ) : (
-                  <Menu className="w-4 h-4" />
-                )}
-              </button>
             </div>
           </div>
+        </header>
 
-          {mobileMenuOpen && (
-            <div className="lg:hidden pb-3 pt-1 flex flex-wrap gap-1.5 border-t border-[var(--line)]">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = item.match(pathname);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
-                      active
-                        ? "bg-[var(--ink)] text-[var(--paper-raised)]"
-                        : "border border-[var(--line)] bg-[var(--paper-raised)] text-[var(--ink-soft)]"
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </header>
+        {isHome ? (
+          <div className="flex-1 w-full">{children}</div>
+        ) : (
+          <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-9">
+            {children}
+          </main>
+        )}
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-9">
-        {children}
-      </main>
+        {/* Floating Home & Top buttons */}
+        <button
+          type="button"
+          className="pa-float-home no-print"
+          aria-label="Back to home"
+          onClick={() => {
+            if (isHome) {
+              triggerHomeReset();
+            } else {
+              router.push("/");
+            }
+          }}
+        >
+          ⌂ Home
+        </button>
+        <button
+          type="button"
+          className="pa-float-up no-print"
+          aria-label="Back to top"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+        >
+          ↑ Top
+        </button>
 
-      <footer className="no-print border-t border-[var(--line-strong)] bg-[var(--paper-subtle)]/35 mt-12">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-[var(--ink-soft)]">
-          <span>
-            &copy; {new Date().getFullYear()} Pashu Ayurveda Repository &mdash; compiled &amp; maintained by Dr. Ravi Bhat
-          </span>
-          <span className="italic">
-            Reference material only. Always seek prompt veterinary care for severe or notifiable disease.
-          </span>
-        </div>
-      </footer>
+        {/* Footer */}
+        <footer className="pa-footer no-print mt-12">
+          <span>Pashu Ayurveda Prabodhana</span>
+          <br />
+          <small>
+            &copy; {new Date().getFullYear()} SDM College of Ayurveda Hospital
+            and Research Centre, Udupi. All rights reserved.
+          </small>
+        </footer>
 
-      <AuthModal
-        open={authOpen}
-        onClose={() => setAuthOpen(false)}
-        session={session}
-      />
-      <CommandSearchModal
-        open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        entries={entriesForSearch}
-      />
-    </div>
+        <AuthModal
+          open={authOpen}
+          onClose={() => setAuthOpen(false)}
+          session={session}
+        />
+        <CommandSearchModal
+          open={searchOpen}
+          onClose={() => setSearchOpen(false)}
+          entries={entriesForSearch}
+        />
+      </div>
+    </ShellSearchContext.Provider>
   );
 }

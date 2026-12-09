@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useRef, useState, useTransition } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   ShieldCheck,
@@ -29,16 +30,47 @@ import {
   UserRole,
 } from "@/lib/types";
 import type { ExtractionViewerInitialData } from "@/lib/extraction-viewer-server";
-import { DriveImportManager } from "./DriveImportManager";
-import { ExtractionResultsViewerClient } from "./ExtractionResultsViewerClient";
-import { ReviewDashboardClient } from "./review/ReviewDashboardClient";
-import { StudioDashboardClient } from "./StudioDashboardClient";
 import {
   importBackupEntriesAction,
   seedDefaultEntriesAction,
   updateUserRoleAction,
 } from "@/app/actions";
 import { useToast } from "./ToastContext";
+
+function TabLoadingPanel({ label }: { label: string }) {
+  return (
+    <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-8 text-center text-sm text-[var(--ink-soft)] animate-pulse">
+      {label}
+    </div>
+  );
+}
+
+const DriveImportManager = dynamic(
+  () => import("./DriveImportManager").then((m) => m.DriveImportManager),
+  { loading: () => <TabLoadingPanel label="Loading Documents workspace..." /> }
+);
+
+const ExtractionResultsViewerClient = dynamic(
+  () =>
+    import("./ExtractionResultsViewerClient").then(
+      (m) => m.ExtractionResultsViewerClient
+    ),
+  { loading: () => <TabLoadingPanel label="Loading Extracted Knowledge..." /> }
+);
+
+const ReviewDashboardClient = dynamic(
+  () =>
+    import("./review/ReviewDashboardClient").then(
+      (m) => m.ReviewDashboardClient
+    ),
+  { loading: () => <TabLoadingPanel label="Loading Review & Approval..." /> }
+);
+
+const StudioDashboardClient = dynamic(
+  () =>
+    import("./StudioDashboardClient").then((m) => m.StudioDashboardClient),
+  { loading: () => <TabLoadingPanel label="Loading Published Repository..." /> }
+);
 
 export type AdminTabKey =
   | "overview"
@@ -96,7 +128,10 @@ export function AdminConsoleClient({
     () => entries.filter((e) => e.status !== "archived"),
     [entries]
   );
-  const extractedCount = extractionViewerData.initialPayload?.proposals.length ?? 0;
+  const extractedCount =
+    extractionViewerData.initialPayload?.proposals.length ??
+    extractionViewerData.initialProposalCount ??
+    0;
 
   const tabs: Array<{
     key: AdminTabKey;

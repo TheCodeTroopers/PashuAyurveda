@@ -7,7 +7,10 @@ import {
   listEntries,
   listSourceDocuments,
 } from "@/lib/repository";
-import { loadExtractionViewerInitialData } from "@/lib/extraction-viewer-server";
+import {
+  loadExtractionViewerInitialData,
+  loadRecentAIJobs,
+} from "@/lib/extraction-viewer-server";
 import { isAdmin } from "@/lib/types";
 import { SiteShell } from "@/components/SiteShell";
 import {
@@ -32,11 +35,11 @@ export default async function AdminPage({
   searchParams: Promise<{ tab?: string; doc?: string }>;
 }) {
   const session = await getServerSessionState();
-  const { entries: publicEntries } = await listEntries({
-    includeNonPublished: false,
-  });
 
   if (!isAdmin(session.role)) {
+    const { entries: publicEntries } = await listEntries({
+      includeNonPublished: false,
+    });
     return (
       <SiteShell session={session} entriesForSearch={publicEntries}>
         <div className="max-w-lg mx-auto rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-raised)] p-8 text-center space-y-4">
@@ -68,23 +71,33 @@ export default async function AdminPage({
     sp.tab && VALID_TABS.has(sp.tab as AdminTabKey)
       ? (sp.tab as AdminTabKey)
       : "overview";
+  const shouldPreloadExtractionPayload =
+    initialTab === "extractions" || Boolean(sp.doc);
 
   const [
     { entries: allEntries, dbEmpty },
     profiles,
     auditLogs,
     sourceDocuments,
+    recentJobsResult,
   ] = await Promise.all([
     listEntries({ includeNonPublished: true }),
     listAllProfiles(),
     listAuditLogs(40),
     listSourceDocuments(250),
+    loadRecentAIJobs(session.configured),
   ]);
+
+  const publicEntries = allEntries.filter((e) => e.status === "published");
 
   const viewerData = await loadExtractionViewerInitialData(
     session.configured,
     sourceDocuments,
-    sp.doc
+    sp.doc,
+    {
+      deferPayload: !shouldPreloadExtractionPayload,
+      preloadedRecentJobs: recentJobsResult,
+    }
   );
 
   return (

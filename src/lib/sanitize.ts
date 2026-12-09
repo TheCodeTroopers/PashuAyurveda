@@ -20,8 +20,12 @@ const ALLOWED_TAGS = new Set([
   "td",
   "div",
   "span",
+  "h3",
+  "h4",
   "h5",
   "h6",
+  "sub",
+  "sup",
   "blockquote",
   "code",
 ]);
